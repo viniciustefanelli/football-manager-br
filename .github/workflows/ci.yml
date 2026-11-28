@@ -27,6 +27,7 @@ jobs:
           cp target/aarch64-apple-darwin/release/fm-play FootballManagerBR/
           cp dist/mac/Jogar.command dist/mac/LEIA-ME.txt FootballManagerBR/
           chmod +x FootballManagerBR/fm-play FootballManagerBR/Jogar.command
+          bash dist/mac/make_app.sh FootballManagerBR/fm-play FootballManagerBR
       - uses: actions/upload-artifact@v4
         with:
           name: FootballManagerBR-mac-arm64
