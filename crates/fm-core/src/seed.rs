@@ -28,13 +28,6 @@ impl Default for SyntheticSpec {
 const POSITIONS: [&str; 10] = ["GK", "CB", "LB", "RB", "DM", "CM", "AM", "LW", "RW", "ST"];
 const SQUAD_SHAPE: [usize; 25] = [0, 0, 0, 1, 1, 1, 1, 2, 3, 4, 4, 5, 5, 5, 6, 6, 7, 8, 8, 9, 9, 9, 1, 5, 7];
 
-/// Salário anual SINTÉTICO na mesma escala do Brasfoot (cópia simplificada do modelo calibrado de fm-import):
-/// mensal em mil reais = -1,71 + 2,27 x habilidade, piso de 20 mil.
-fn synthetic_annual_salary_cents(ca: i64) -> i64 {
-    let monthly_k = (-1.71 + 2.27 * ca as f64).max(20.0);
-    (monthly_k * 1_200_000.0).round() as i64
-}
-
 pub fn init_career_meta(conn: &Connection, career_id: &CareerId, name: &str) -> Result<()> {
     meta_set(conn, "career_id", career_id.as_str())?;
     meta_set(conn, "career_name", name)?;
@@ -90,7 +83,7 @@ pub fn build_synthetic_world(conn: &mut Connection, spec: &SyntheticSpec) -> Res
                 tx.execute(
                     "INSERT INTO contracts(id,player_id,club_id,parent_club_id,kind,status,salary_cents,start_date,end_date,data_quality)
                      VALUES(?1,?2,?3,NULL,'permanent','active',?4,?5,?6,'synthetic')",
-                    params![ContractId::new(), pid, club, synthetic_annual_salary_cents(ca), today.to_string(),
+                    params![ContractId::new(), pid, club, crate::valuation::annual_salary_cents(ca as i32, false, pos == "GK"), today.to_string(),
                             Date::new(spec.start_year + years - 1, 12, 31).to_string()],
                 )?;
             }

@@ -5,6 +5,7 @@
 
 pub mod audit;
 pub mod competition;
+pub mod contracts;
 pub mod date;
 pub mod db;
 pub mod engine;
@@ -14,6 +15,7 @@ pub mod fingerprint;
 pub mod ids;
 pub mod matchday;
 pub mod rng;
+pub mod valuation;
 pub mod save;
 pub mod season;
 pub mod seed;

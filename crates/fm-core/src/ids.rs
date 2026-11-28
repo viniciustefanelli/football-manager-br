@@ -27,6 +27,10 @@ macro_rules! id_type {
             pub fn as_str(&self) -> &str {
                 &self.0
             }
+            /// ID determinístico derivado de uma chave (ver `derived_id`).
+            pub fn new_derived(key: &str) -> Self {
+                Self(derived_id(&format!("{}|{key}", stringify!($name))))
+            }
         }
         impl Default for $name {
             fn default() -> Self {

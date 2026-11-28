@@ -32,7 +32,7 @@ pub fn start_season(tx: &Transaction, year: i32) -> Result<SeasonId> {
 pub struct SeasonRollover {
     pub finished_year: i32,
     pub new_year: i32,
-    pub contracts_renewed: usize,
+    pub expiry: crate::contracts::ExpiryReport,
 }
 
 /// Encerra a temporada ativa e abre a próxima. Atômico: se algo falhar, a temporada antiga continua intacta.
@@ -59,26 +59,13 @@ pub fn advance_season(conn: &mut Connection) -> Result<SeasonRollover> {
     }
 
     tx.execute("UPDATE seasons SET status='finished' WHERE id=?1", [&sid])?;
+
+    // contratos que vencem: o usuário perde os que não renovou; a IA renova os melhores e libera o excedente
+    let expiry = crate::contracts::process_expiries(&tx, year)?;
     // pré-temporada: forma plena, lesões curadas, ciclo de amarelos zerado (suspensões pendentes continuam)
     tx.execute("UPDATE player_status SET fitness=100, injured_matches=0, yellow_cards=0", [])?;
 
-    // renovação automática dos contratos que vencem neste ano
-    let expiring: Vec<(ContractId, PlayerId, ClubId, i64)> = tx
-        .prepare("SELECT id,player_id,club_id,salary_cents FROM contracts
-                  WHERE status='active' AND end_date<=?1")?
-        .query_map([end_of_year.to_string()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-        .collect::<std::result::Result<_, _>>()?;
-    let new_start = Date::new(year + 1, 1, 1);
-    for (cid, pid, club, salary) in &expiring {
-        tx.execute("UPDATE contracts SET status='ended' WHERE id=?1", [cid])?;
-        tx.execute(
-            "INSERT INTO contracts(id,player_id,club_id,parent_club_id,kind,status,salary_cents,start_date,end_date,data_quality)
-             VALUES(?1,?2,?3,NULL,'permanent','active',?4,?5,?6,'game')",
-            params![ContractId::new(), pid, club, salary, new_start.to_string(), Date::new(year + 3, 12, 31).to_string()],
-        )?;
-    }
-
     start_season(&tx, year + 1)?;
     tx.commit()?;
-    Ok(SeasonRollover { finished_year: year, new_year: year + 1, contracts_renewed: expiring.len() })
+    Ok(SeasonRollover { finished_year: year, new_year: year + 1, expiry })
 }

@@ -69,27 +69,7 @@ pub fn potential(ability: i32, age: i32, pot10: i32) -> i32 {
     (ability + pot10.clamp(0, 10) * years / 6).clamp(ability, 100)
 }
 
-/// Piso arbitrário do salário mensal (reais): abaixo de força 38 não há observação.
-pub const MIN_MONTHLY_SALARY: f64 = 20_000.0;
-
-/// Salário MENSAL estimado em reais para jogadores de clubes BRASILEIROS.
-///
-/// Mínimos quadrados em 50 jogadores do Cruzeiro (nível 20) e do Chapecoense (nível 16), forças 38 a 65:
-/// `-1,71 + 2,27 x força + 58,71 x estrela - 6,96 x goleiro` (mil reais). RMSE 3,6 mil na amostra e
-/// 3,7 mil deixando um time de fora (só jogadores sem estrela; o bônus de estrela vem de 4 jogadores).
-///
-/// NÃO vale para outras ligas: em força igual, clubes europeus grandes pagam até ~40 mil a mais
-/// (Barcelona 165 mil contra ~125 mil no Brasil em força 57), e o nível do time não explica isso.
-/// Suposição NÃO verificada: o valor exibido pelo Brasfoot é mensal.
-pub fn monthly_salary_reais(ability: i32, star: bool, goalkeeper: bool) -> f64 {
-    let k = -1.71 + 2.27 * ability as f64 + if star { 58.71 } else { 0.0 } - if goalkeeper { 6.96 } else { 0.0 };
-    (k * 1000.0).max(MIN_MONTHLY_SALARY)
-}
-
-/// Salário anual em centavos (o jogo cobra a folha por ano).
-pub fn annual_salary_cents(ability: i32, star: bool, goalkeeper: bool) -> i64 {
-    (monthly_salary_reais(ability, star, goalkeeper) * 12.0 * 100.0).round() as i64
-}
+pub use fm_core::valuation::{annual_salary_cents, monthly_salary_reais, MIN_MONTHLY_SALARY};
 
 /// Reputação 0..100 a partir da reputação Brasfoot (0..5) e do nível (1..24).
 pub fn club_reputation(level: i32, rep: i32) -> i32 {

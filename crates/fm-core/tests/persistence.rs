@@ -44,7 +44,11 @@ fn ciclos(n: usize) {
         if i % 5 == 0 {
             let req = seed::random_transfer(&s.conn, &mut rng).unwrap();
             let today = db::game_date(&s.conn).unwrap();
-            transfer::execute_transfer(&mut s.conn, &req, today).unwrap();
+            // limites de elenco podem recusar uma transferência aleatória; o que não pode é dar erro de outro tipo
+            match transfer::execute_transfer(&mut s.conn, &req, today) {
+                Ok(_) | Err(fm_core::FmError::Rule(_)) => {}
+                Err(e) => panic!("{e}"),
+            }
         }
         s.save().unwrap();
         expected = snapshot(&s.conn);

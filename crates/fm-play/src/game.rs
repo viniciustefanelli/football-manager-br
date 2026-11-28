@@ -1,5 +1,6 @@
 use fm_core::competition::standings;
 use fm_core::db::game_date;
+use fm_core::contracts::{self, FreeAgent, Negotiation};
 use fm_core::engine::lineup::auto_lineup;
 use fm_core::engine::{formation_by_name, MatchSim, Role, Tactics, FORMATIONS};
 use fm_core::ids::{ClubId, CompetitionId, PlayerId};
@@ -18,6 +19,7 @@ pub struct Game<R: BufRead, W: Write> {
     mgr: SaveManager,
     session: Option<Session>,
     user: Option<ClubId>,
+    last_free_agents: Vec<FreeAgent>,
 }
 
 fn pad(s: &str, n: usize) -> String {
@@ -62,6 +64,10 @@ fn group(r: Role) -> u8 {
     match r { Role::GK => 0, Role::CB | Role::LB | Role::RB => 1, Role::DM | Role::CM | Role::AM => 2, Role::LW | Role::RW | Role::ST => 3 }
 }
 
+fn role_str(code: &str) -> &'static str {
+    role_pt(Role::parse(code).unwrap_or(Role::CM))
+}
+
 fn role_pt(r: Role) -> &'static str {
     match r { Role::GK => "GOL", Role::CB => "ZAG", Role::LB => "LE", Role::RB => "LD", Role::DM => "VOL", Role::CM => "MEI",
               Role::AM => "MEO", Role::LW => "PTE", Role::RW => "PTD", Role::ST => "ATA" }
@@ -87,7 +93,7 @@ fn get_axis(t: &Tactics, key: &str) -> i8 {
 
 impl<R: BufRead, W: Write> Game<R, W> {
     pub fn new(input: R, out: W, root: PathBuf) -> Result<Self> {
-        Ok(Self { input, out, mgr: SaveManager::new(root)?, session: None, user: None })
+        Ok(Self { input, out, mgr: SaveManager::new(root)?, session: None, user: None, last_free_agents: vec![] })
     }
 
     pub fn into_output(self) -> W {
@@ -257,7 +263,7 @@ impl<R: BufRead, W: Write> Game<R, W> {
                 (name, game_date(c)?)
             };
             self.say(&format!("\n--- {club} | {date} ---"));
-            self.say("1) Elenco   2) Escalação e tática   3) Jogar próxima rodada   4) Classificação\n5) Artilharia   6) Calendário   7) Finanças   8) Salvar   9) Virar temporada   0) Menu principal");
+            self.say("1) Elenco   2) Escalação e tática   3) Jogar próxima rodada   4) Classificação\n5) Artilharia   6) Calendário   7) Finanças   8) Contratos e mercado   s) Salvar   9) Virar temporada   0) Menu principal");
             let Some(c) = self.ask("> ") else { break };
             let r = match c.as_str() {
                 "1" => self.show_squad(),
@@ -267,7 +273,8 @@ impl<R: BufRead, W: Write> Game<R, W> {
                 "5" => self.show_scorers(),
                 "6" => self.show_calendar(),
                 "7" => self.show_finances(),
-                "8" => self.session.as_mut().unwrap().save().map(|_| self.say("Jogo salvo.")),
+                "8" => self.market_menu(),
+                "s" | "S" => self.session.as_mut().unwrap().save().map(|_| self.say("Jogo salvo.")),
                 "9" => self.next_season(),
                 "0" => break,
                 _ => {
@@ -432,9 +439,149 @@ impl<R: BufRead, W: Write> Game<R, W> {
     }
 
     fn next_season(&mut self) -> Result<()> {
+        let user = self.user.clone().ok_or_else(|| FmError::Rule("sem clube".into()))?;
+        let pending: i64 = self.conn()?.query_row("SELECT COUNT(*) FROM matches WHERE status!='played' AND competition_id IN (SELECT c.id FROM competitions c JOIN seasons s ON s.id=c.season_id AND s.status='active')", [], |r| r.get(0))?;
+        if pending == 0 {
+            let exp = contracts::expiring(self.conn()?, &user)?;
+            if !exp.is_empty() {
+                self.say(&format!("Atenção: {} contrato(s) seu(s) vencem agora e os jogadores SAEM do clube se você não renovar:", exp.len()));
+                for c in exp.iter().take(12) {
+                    self.say(&format!("   {} {} (força {}, {} anos)", pad(role_str(&c.position), 4), pad(&c.name, 24), c.ability, c.age));
+                }
+                self.say("Use 8 (Contratos e mercado) > renovar, antes de virar a temporada.");
+                let ok = self.ask("Virar a temporada mesmo assim? [s/N]").map(|a| norm(&a)).unwrap_or_default();
+                if ok != "s" && ok != "sim" {
+                    self.say("Cancelado.");
+                    return Ok(());
+                }
+            }
+        }
         let r = season::advance_season(self.conn()?)?;
         self.session.as_mut().unwrap().autosave()?;
-        self.say(&format!("Temporada {} encerrada. Começa a temporada {} ({} contratos renovados).", r.finished_year, r.new_year, r.contracts_renewed));
+        self.say(&format!("Temporada {} encerrada. Começa a temporada {}.", r.finished_year, r.new_year));
+        self.say(&format!("Contratos: a IA renovou {} e liberou {}.", r.expiry.ai_renewed, r.expiry.ai_released));
+        if !r.expiry.user_released.is_empty() {
+            self.say(&format!("Saíram do seu clube (contrato vencido): {}.", r.expiry.user_released.join(", ")));
+        }
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- contratos e mercado
+
+    fn market_menu(&mut self) -> Result<()> {
+        self.say("\nContratos e mercado. Comandos: contratos | vencendo | renovar <nº> <salário mensal em mil> <anos> | rescindir <nº>\n  livres [GK|CB|LB|RB|DM|CM|AM|LW|RW|ST] | contratar <nº da lista> <salário mensal em mil> <anos> | ok");
+        self.say("(os números dos jogadores são os da tela Elenco; o salário é MENSAL, em milhares de reais)");
+        loop {
+            let Some(line) = self.ask("mercado> ") else { return Ok(()) };
+            let w: Vec<String> = line.split_whitespace().map(norm).collect();
+            let Some(cmd) = w.first().cloned() else { continue };
+            if matches!(cmd.as_str(), "ok" | "sair" | "0") {
+                return Ok(());
+            }
+            let r: Result<()> = (|| match cmd.as_str() {
+                "contratos" => self.show_contracts(false),
+                "vencendo" => self.show_contracts(true),
+                "renovar" => self.cmd_renew(&w),
+                "rescindir" => self.cmd_release(&w),
+                "livres" => self.cmd_free_agents(&w),
+                "contratar" => self.cmd_sign(&w),
+                _ => Err(FmError::Rule("comando desconhecido".into())),
+            })();
+            match r {
+                Ok(()) => {}
+                Err(FmError::Rule(m)) => self.say(&format!("Erro: {m}")),
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    fn show_contracts(&mut self, only_expiring: bool) -> Result<()> {
+        let user = self.user.clone().ok_or_else(|| FmError::Rule("sem clube".into()))?;
+        let sq = self.sorted_squad()?;
+        let info: std::collections::HashMap<PlayerId, contracts::ContractInfo> =
+            contracts::squad_contracts(self.conn()?, &user)?.into_iter().map(|c| (c.player_id.clone(), c)).collect();
+        let limit = { let t = game_date(self.conn()?)?; fm_core::date::Date::new(t.y, 12, 31) };
+        self.say(&format!("\n{} {} {} {} {} {} {} {}", rpad("Nº", 3), pad("Pos", 4), pad("Nome", 24), rpad("Idade", 5), rpad("Força", 5), rpad("Sal./mês", 9), pad("Fim", 11), "Valor"));
+        for (i, m) in sq.iter().enumerate() {
+            let Some(c) = info.get(&m.card.id) else { continue };
+            if only_expiring && c.end_date > limit {
+                continue;
+            }
+            self.say(&format!("{} {} {} {} {} {} {} R$ {:.1} mi", rpad(&(i + 1).to_string(), 3), pad(role_pt(m.card.natural), 4), pad(&m.card.name, 24), rpad(&c.age.to_string(), 5),
+                rpad(&c.ability.to_string(), 5), rpad(&format!("{:.0} mil", c.salary_cents as f64 / 12.0 / 100_000.0), 9), pad(&c.end_date.to_string(), 11), c.value_cents as f64 / 1e8));
+        }
+        Ok(())
+    }
+
+    fn squad_player(&mut self, n: Option<&String>) -> Result<(PlayerId, String)> {
+        let n: usize = n.and_then(|v| v.parse().ok()).ok_or_else(|| FmError::Rule("informe o nº do jogador (tela Elenco)".into()))?;
+        let sq = self.sorted_squad()?;
+        let m = sq.get(n.wrapping_sub(1)).ok_or_else(|| FmError::Rule("jogador inexistente".into()))?;
+        Ok((m.card.id.clone(), m.card.name.clone()))
+    }
+
+    fn parse_money_years(w: &[String], i: usize) -> Result<(i64, i32)> {
+        let k: f64 = w.get(i).and_then(|v| v.replace(',', ".").parse().ok()).ok_or_else(|| FmError::Rule("informe o salário mensal em mil reais".into()))?;
+        let years: i32 = w.get(i + 1).and_then(|v| v.parse().ok()).ok_or_else(|| FmError::Rule("informe os anos de contrato (1 a 5)".into()))?;
+        Ok(((k * 1000.0 * 12.0 * 100.0).round() as i64, years))
+    }
+
+    fn report(&mut self, who: &str, r: Negotiation) {
+        match r {
+            Negotiation::Accepted => self.say(&format!("{who} aceitou. Contrato assinado.")),
+            Negotiation::Counter { salary_cents } => self.say(&format!("{who} quase aceita: pede R$ {:.0} mil por mês. Faça a proposta de novo.", salary_cents as f64 / 12.0 / 100_000.0)),
+            Negotiation::Refused(m) => self.say(&format!("{who} recusou: {m}.")),
+        }
+    }
+
+    fn cmd_renew(&mut self, w: &[String]) -> Result<()> {
+        let (id, name) = self.squad_player(w.get(1))?;
+        let (salary, years) = Self::parse_money_years(w, 2)?;
+        let today = game_date(self.conn()?)?;
+        let demand = contracts::renewal_demand(self.conn()?, &id)?;
+        self.say(&format!("{name} ganha hoje o equivalente a R$ {:.0} mil por mês e pede cerca de R$ {:.0} mil.", 0.0_f64.max(demand as f64 / 0.97 / 12.0 / 100_000.0), demand as f64 / 12.0 / 100_000.0));
+        let r = contracts::negotiate_renewal(self.conn()?, &id, salary, years, today)?;
+        self.report(&name, r);
+        Ok(())
+    }
+
+    fn cmd_release(&mut self, w: &[String]) -> Result<()> {
+        let (id, name) = self.squad_player(w.get(1))?;
+        let today = game_date(self.conn()?)?;
+        let (sal, end): (i64, String) = self.conn()?.query_row("SELECT salary_cents,end_date FROM contracts WHERE player_id=?1 AND status='active'", [&id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let fee = fm_core::transfer::severance_cents(sal, fm_core::date::Date::parse(&end)?, today);
+        let ok = self.ask(&format!("Rescindir o contrato de {name}? Multa de R$ {:.2} mi. [s/N]", fee as f64 / 1e8)).map(|a| norm(&a)).unwrap_or_default();
+        if ok == "s" || ok == "sim" {
+            fm_core::transfer::release_player(self.conn()?, &id, today)?;
+            self.say(&format!("{name} foi liberado e virou agente livre."));
+        } else {
+            self.say("Cancelado.");
+        }
+        Ok(())
+    }
+
+    fn cmd_free_agents(&mut self, w: &[String]) -> Result<()> {
+        let pos = w.get(1).map(|p| p.to_uppercase());
+        let list = contracts::free_agents(self.conn()?, pos.as_deref(), 25)?;
+        self.say(&format!("\n{} {} {} {} {} {}", rpad("Nº", 3), pad("Pos", 4), pad("Nome", 24), rpad("Idade", 5), rpad("Força", 5), "Pede por mês"));
+        for (i, f) in list.iter().enumerate() {
+            self.say(&format!("{} {} {} {} {} R$ {:.0} mil", rpad(&(i + 1).to_string(), 3), pad(role_str(&f.position), 4), pad(&f.name, 24), rpad(&f.age.to_string(), 5), rpad(&f.ability.to_string(), 5), f.demand_cents as f64 / 12.0 / 100_000.0));
+        }
+        if list.is_empty() {
+            self.say("Nenhum agente livre no momento.");
+        }
+        self.last_free_agents = list;
+        Ok(())
+    }
+
+    fn cmd_sign(&mut self, w: &[String]) -> Result<()> {
+        let user = self.user.clone().ok_or_else(|| FmError::Rule("sem clube".into()))?;
+        let n: usize = w.get(1).and_then(|v| v.parse().ok()).ok_or_else(|| FmError::Rule("uso: contratar <nº da lista de livres> <salário mensal em mil> <anos>".into()))?;
+        let f = self.last_free_agents.get(n.wrapping_sub(1)).cloned().ok_or_else(|| FmError::Rule("liste os agentes livres antes (comando livres) e use o número da lista".into()))?;
+        let (salary, years) = Self::parse_money_years(w, 2)?;
+        let today = game_date(self.conn()?)?;
+        let r = contracts::sign_free_agent(self.conn()?, &user, &f.player_id, salary, years, today)?;
+        self.report(&f.name, r);
         Ok(())
     }
 

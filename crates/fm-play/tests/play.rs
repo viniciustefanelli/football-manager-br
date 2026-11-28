@@ -24,7 +24,7 @@ fn temporada_inteira_pelo_terminal_e_a_carreira_continua_na_seguinte() {
         script += "3\nn\n"; // jogar a rodada sem intervalo
     }
     script += "4\n5\n6\n7\nok\n"; // tabela, artilharia, calendário, finanças (a tela de finanças fecha com ok)
-    script += "9\n";          // virar temporada
+    script += "9\ns\n";       // virar temporada (confirma o aviso de contratos vencendo)
     script += "3\nn\n";       // primeira rodada da temporada seguinte
     script += "0\n3\n";       // menu principal, sair
     let out = run(dir.path(), &script);
@@ -172,5 +172,38 @@ fn financas_pelo_terminal_mostram_categorias_e_o_preco_do_ingresso_e_ajustavel()
     let mgr = SaveManager::new(dir.path()).unwrap();
     let (s, _) = mgr.load(&mgr.list_saves().unwrap()[0].career_id).unwrap();
     assert_eq!(count(&s.conn, "SELECT ticket_price_cents FROM clubs WHERE user_controlled=1"), 1250);
+    assert!(audit(&s.conn).unwrap().is_ok());
+}
+
+#[test]
+fn contratos_e_virada_de_temporada_pelo_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut script = String::from("1\nContratos\n2\n1\n");
+    for _ in 0..38 {
+        script += "3\nn\n";
+    }
+    // mercado: contratos, vencendo, renovações (inválida, boa), rescisão cancelada, livres, contratação inválida
+    script += "8\ncontratos\nvencendo\nrenovar 1\nrenovar 1 abc 2\nrenovar 1 800 9\nrenovar 1 800 2\nrenovar 2 1 2\nrescindir 3\nn\nlivres\nlivres ZAG\ncontratar 99 100 2\ncontratar 1 100\nfoo\nok\n";
+    script += "9\nn\n";   // aviso de contratos vencendo: cancela
+    script += "9\ns\n";   // confirma
+    script += "8\nlivres\nok\n0\n3\n";
+    let out = run(dir.path(), &script);
+    assert!(out.contains("Contratos e mercado. Comandos:"), "{out}");
+    assert!(out.contains("Sal./mês") && out.contains("Valor"));
+    assert!(out.contains("ganha hoje o equivalente") && out.contains("pede cerca de"));
+    assert!(out.contains("aceitou. Contrato assinado."), "renovação com salário alto é aceita");
+    assert!(out.contains("recusou: pede pelo menos") || out.contains("quase aceita"), "renovação baixa não é aceita");
+    assert!(out.contains("Erro: informe o salário mensal") && out.contains("Erro: o contrato vai de 1 a 5 anos"));
+    assert!(out.contains("Cancelado."), "rescisão e virada podem ser canceladas");
+    assert!(out.contains("Erro: liste os agentes livres antes") || out.contains("Erro: jogador inexistente"));
+    assert!(out.contains("Atenção:") && out.contains("vencem agora"), "aviso antes de virar a temporada");
+    assert!(out.contains("Temporada 2026 encerrada. Começa a temporada 2027."));
+    assert!(out.contains("Contratos: a IA renovou"));
+    assert!(out.contains("Saíram do seu clube (contrato vencido)"));
+    // depois da virada há agentes livres para contratar
+    assert!(out.rfind("Pede por mês").unwrap() > out.find("Temporada 2026 encerrada").unwrap());
+    let mgr = SaveManager::new(dir.path()).unwrap();
+    let (s, _) = mgr.load(&mgr.list_saves().unwrap()[0].career_id).unwrap();
+    assert!(count(&s.conn, "SELECT COUNT(*) FROM players WHERE club_id IS NULL") > 0);
     assert!(audit(&s.conn).unwrap().is_ok());
 }
