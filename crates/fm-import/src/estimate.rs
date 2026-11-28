@@ -11,7 +11,9 @@
 use fm_core::date::Date;
 use sha2::{Digest, Sha256};
 
-pub const METHOD: &str = "brasfoot-estimate-v2";
+/// Histórico: v1 força (3 times); v2 força (8 times); v3 = força v2 + salário calibrado em 50 jogadores
+/// brasileiros + regra de caixa inicial definida pelo usuário.
+pub const METHOD: &str = "brasfoot-estimate-v3";
 
 /// Faixa de níveis com observação direta. Fora dela a força é EXTRAPOLADA (e sinalizada).
 pub const CALIBRATED_LEVELS: std::ops::RangeInclusive<i32> = 16..=24;
@@ -67,17 +69,26 @@ pub fn potential(ability: i32, age: i32, pot10: i32) -> i32 {
     (ability + pot10.clamp(0, 10) * years / 6).clamp(ability, 100)
 }
 
-/// Salário anual em centavos. Ponto observado: força 46 => 108.000/mês (Japa, Cruzeiro).
-/// O crescimento de 12% por ponto de força é SUPOSIÇÃO (sem outros pontos observados).
-pub fn annual_salary_cents(ability: i32) -> i64 {
-    let monthly = 108_000.0 * 1.12f64.powi(ability - 46);
-    (monthly * 12.0 * 100.0).round() as i64
+/// Piso arbitrário do salário mensal (reais): abaixo de força 38 não há observação.
+pub const MIN_MONTHLY_SALARY: f64 = 20_000.0;
+
+/// Salário MENSAL estimado em reais para jogadores de clubes BRASILEIROS.
+///
+/// Mínimos quadrados em 50 jogadores do Cruzeiro (nível 20) e do Chapecoense (nível 16), forças 38 a 65:
+/// `-1,71 + 2,27 x força + 58,71 x estrela - 6,96 x goleiro` (mil reais). RMSE 3,6 mil na amostra e
+/// 3,7 mil deixando um time de fora (só jogadores sem estrela; o bônus de estrela vem de 4 jogadores).
+///
+/// NÃO vale para outras ligas: em força igual, clubes europeus grandes pagam até ~40 mil a mais
+/// (Barcelona 165 mil contra ~125 mil no Brasil em força 57), e o nível do time não explica isso.
+/// Suposição NÃO verificada: o valor exibido pelo Brasfoot é mensal.
+pub fn monthly_salary_reais(ability: i32, star: bool, goalkeeper: bool) -> f64 {
+    let k = -1.71 + 2.27 * ability as f64 + if star { 58.71 } else { 0.0 } - if goalkeeper { 6.96 } else { 0.0 };
+    (k * 1000.0).max(MIN_MONTHLY_SALARY)
 }
 
-/// Caixa inicial provisório em centavos (até existir o FinanceSystem). Pontos observados:
-/// Bayern (24) 29,1 mi; Mirassol (19) 15,3 mi; Ituano (11) 10 mi; piso 3,5 mi.
-pub fn club_balance_cents(level: i32) -> i64 {
-    ((1_200_000i64 * level as i64).max(3_500_000)) * 100
+/// Salário anual em centavos (o jogo cobra a folha por ano).
+pub fn annual_salary_cents(ability: i32, star: bool, goalkeeper: bool) -> i64 {
+    (monthly_salary_reais(ability, star, goalkeeper) * 12.0 * 100.0).round() as i64
 }
 
 /// Reputação 0..100 a partir da reputação Brasfoot (0..5) e do nível (1..24).
@@ -188,10 +199,32 @@ mod tests {
         assert_eq!(potential(99, 17, 10), 100);
     }
 
+    /// (força, estrela, goleiro, salário em mil) de 50 jogadores do Cruzeiro e do Chapecoense (prints do jogo).
+    const SALARIOS_BR: &[(i32, u8, u8, i32)] = &[(65,1,1,201), (48,0,1,99), (47,0,1,97), (57,0,0,123), (56,0,0,125), (49,0,0,104), (46,0,0,102), (44,0,0,97), (48,0,0,103), (47,0,0,100), (47,0,0,103), (46,0,0,100), (46,0,0,100), (46,0,0,100), (59,1,0,193), (57,1,0,190), (56,0,0,132), (54,0,0,127), (48,0,0,112), (48,0,0,110), (48,0,0,112), (46,0,0,108), (45,0,0,106), (56,1,0,176), (55,0,0,116), (45,0,1,92), (39,0,1,80), (38,0,1,79), (47,0,0,104), (47,0,0,104), (40,0,0,88), (39,0,0,86), (38,0,0,84), (38,0,0,86), (38,0,0,84), (48,0,0,105), (48,0,0,105), (40,0,0,87), (39,0,0,85), (39,0,0,87), (38,0,0,82), (38,0,0,82), (49,0,0,115), (48,0,0,112), (46,0,0,108), (41,0,0,93), (40,0,0,91), (40,0,0,93), (39,0,0,91), (38,0,0,88)];
+
     #[test]
-    fn salario_passa_pelo_ponto_observado_e_cresce() {
-        assert_eq!(annual_salary_cents(46), 108_000 * 12 * 100);
-        assert!(annual_salary_cents(60) > annual_salary_cents(50));
+    fn erro_do_salario_contra_os_50_jogadores_brasileiros() {
+        assert_eq!(SALARIOS_BR.len(), 50);
+        let res: Vec<f64> = SALARIOS_BR
+            .iter()
+            .map(|&(f, s, g, sal)| sal as f64 - monthly_salary_reais(f, s == 1, g == 1) / 1000.0)
+            .collect();
+        let rmse = (res.iter().map(|r| r * r).sum::<f64>() / res.len() as f64).sqrt();
+        let max = res.iter().fold(0f64, |m, r| m.max(r.abs()));
+        // medido: RMSE 3,57 mil e erro máximo 8
+        assert!(rmse < 4.0, "RMSE {rmse} mil");
+        assert!(max < 9.0, "erro máximo {max} mil");
+    }
+
+    #[test]
+    fn salario_cresce_com_a_forca_estrela_ganha_mais_goleiro_menos_e_ha_piso() {
+        for f in 30..95 {
+            assert!(monthly_salary_reais(f + 1, false, false) >= monthly_salary_reais(f, false, false));
+            assert!(monthly_salary_reais(f, true, false) > monthly_salary_reais(f, false, false) + 50_000.0);
+            assert!(monthly_salary_reais(f, false, true) < monthly_salary_reais(f, false, false));
+        }
+        assert_eq!(monthly_salary_reais(1, false, true), MIN_MONTHLY_SALARY);
+        assert_eq!(annual_salary_cents(50, false, false), (monthly_salary_reais(50, false, false) * 1200.0).round() as i64);
     }
 
     #[test]

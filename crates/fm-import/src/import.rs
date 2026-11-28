@@ -16,12 +16,35 @@ pub const SOURCE: &str = "brasfoot-local";
 const MIN_AGE: i32 = 15;
 const MAX_AGE: i32 = 45;
 
+/// Regra de caixa inicial definida pelo usuário: clubes com nível ACIMA da mediana da liga importada
+/// recebem `high_cents`; os demais, `low_cents`. (Ele não informou onde fica o corte; a mediana é a
+/// escolha padrão e a regra aparece no relatório.)
+#[derive(Debug, Clone, Copy)]
+pub struct BalancePolicy {
+    pub high_cents: i64,
+    pub low_cents: i64,
+}
+
+impl Default for BalancePolicy {
+    fn default() -> Self {
+        Self { high_cents: 15_000_000_00, low_cents: 10_000_000_00 }
+    }
+}
+
+fn median_level(levels: &[i32]) -> f64 {
+    let mut v = levels.to_vec();
+    v.sort_unstable();
+    let n = v.len();
+    if n % 2 == 1 { v[n / 2] as f64 } else { (v[n / 2 - 1] + v[n / 2]) as f64 / 2.0 }
+}
+
 #[derive(Debug, Clone)]
 pub struct ImportSpec {
     pub country_code: String,
     /// Quantos clubes da 1ª divisão (padrão: `nTimes` do `.cfg` do país).
     pub top_n: Option<usize>,
     pub season_year: i32,
+    pub balance: BalancePolicy,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -41,6 +64,7 @@ pub struct ImportReport {
     pub countries_created: usize,
     pub countries_without_name: Vec<String>,
     pub extrapolated_levels: Vec<i32>,
+    pub balance_rule: String,
     /// Clubes cujo arquivo traz Potencial fora de 0..=10 (defeito do dado): "slug: N jogadores".
     pub invalid_potential: Vec<String>,
     pub warnings: Vec<String>,
@@ -128,6 +152,12 @@ pub fn import_top_division(
         ));
     }
     let chosen = &cands[..n];
+    let median = median_level(&chosen.iter().map(|t| t.level).collect::<Vec<_>>());
+    let reais = |c: i64| c / 100;
+    report.balance_rule = format!(
+        "caixa inicial: R$ {} para nível acima de {median} (mediana da liga), R$ {} para os demais",
+        reais(spec.balance.high_cents), reais(spec.balance.low_cents)
+    );
 
     let year_start = Date::new(spec.season_year, 1, 1);
     let ref_date = year_start.to_string();
@@ -188,12 +218,12 @@ pub fn import_top_division(
                 if t.stadium.trim().is_empty() { none } else { t.stadium.as_str() },
                 t.capacity.max(0), estimate::club_reputation(t.level, t.reputation),
                 valid_hex_color(&t.color1, "#000000"), valid_hex_color(&t.color2, "#ffffff"),
-                estimate::club_balance_cents(t.level), SOURCE, ref_date
+                if (t.level as f64) > median { spec.balance.high_cents } else { spec.balance.low_cents }, SOURCE, ref_date
             ],
         )?;
         let raw = serde_json::json!({
             "slug": t.slug, "level": t.level, "reputation_raw": t.reputation, "o_raw": t.o_raw, "state_id": t.state_id,
-            "coach": t.coach, "capacity": t.capacity, "format_version": t.format_version, "valid": t.valid,
+            "coach": t.coach, "capacity": t.capacity, "balance_tier": if (t.level as f64) > median { "high" } else { "low" }, "format_version": t.format_version, "valid": t.valid,
         });
         add_ref(&tx, "club", club.as_str(), &t.slug, &ref_date, &raw)?;
 
@@ -233,7 +263,7 @@ pub fn import_top_division(
                 "INSERT INTO contracts(id,player_id,club_id,parent_club_id,kind,status,salary_cents,start_date,end_date,data_quality)
                  VALUES(?1,?2,?3,NULL,'permanent','active',?4,?5,?6,'estimated')",
                 params![
-                    ContractId::new(), id, club, estimate::annual_salary_cents(ca), ref_date,
+                    ContractId::new(), id, club, estimate::annual_salary_cents(ca, p.star_local || p.star_world, p.position == 0), ref_date,
                     estimate::contract_end(spec.season_year, &key).to_string()
                 ],
             )?;

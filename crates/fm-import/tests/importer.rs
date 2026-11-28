@@ -42,7 +42,7 @@ fn mundo() -> (Vec<BanTeam>, BTreeMap<i32, String>, Vec<DivisionConfig>) {
 }
 
 fn spec(top: Option<usize>) -> ImportSpec {
-    ImportSpec { country_code: "BRA".into(), top_n: top, season_year: 2026 }
+    ImportSpec { country_code: "BRA".into(), top_n: top, season_year: 2026, balance: BalancePolicy::default() }
 }
 
 fn nova_carreira(mgr: &SaveManager, top: Option<usize>) -> (fm_core::save::Session, ImportReport) {
@@ -77,6 +77,47 @@ fn importa_os_maiores_niveis_do_pais_e_gera_a_temporada() {
     assert!(rep.players_skipped.is_empty());
     // níveis 18 a 21 estão dentro da faixa calibrada (16..=24)
     assert_eq!(rep.extrapolated_levels, Vec::<i32>::new());
+}
+
+#[test]
+fn caixa_inicial_segue_a_regra_do_usuario_e_o_corte_e_configuravel() {
+    let dir = tempfile::tempdir().unwrap();
+    let (s, rep) = nova_carreira(&SaveManager::new(dir.path()).unwrap(), Some(4)); // níveis 21, 20, 19, 18 -> mediana 19,5
+    let caixa = |nome: &str| -> (i64, i64) {
+        s.conn.query_row("SELECT initial_balance_cents, balance_cents FROM clubs WHERE name=?1", [nome], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+    };
+    assert_eq!(caixa("Flamengo"), (15_000_000_00, 15_000_000_00));
+    assert_eq!(caixa("Cruzeiro"), (15_000_000_00, 15_000_000_00));
+    assert_eq!(caixa("Mirassol"), (10_000_000_00, 10_000_000_00));
+    assert_eq!(caixa("Bahia"), (10_000_000_00, 10_000_000_00));
+    assert!(rep.balance_rule.contains("15000000") && rep.balance_rule.contains("19.5"), "{}", rep.balance_rule);
+    assert!(audit(&s.conn).unwrap().is_ok(), "saldo precisa fechar com o livro-caixa");
+
+    // valores configuráveis
+    let (teams, codes, cfg) = mundo();
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    migrations::migrate(&mut conn).unwrap();
+    let mut sp = spec(Some(4));
+    sp.balance = BalancePolicy { high_cents: 30_000_000_00, low_cents: 5_000_000_00 };
+    import_top_division(&mut conn, &teams, &codes, &cfg, &sp).unwrap();
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM clubs WHERE initial_balance_cents=30000000*100"), 2);
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM clubs WHERE initial_balance_cents=5000000*100"), 2);
+}
+
+#[test]
+fn salarios_importados_respeitam_estrela_goleiro_e_a_calibracao_brasileira() {
+    let dir = tempfile::tempdir().unwrap();
+    let (s, _) = nova_carreira(&SaveManager::new(dir.path()).unwrap(), Some(4));
+    // salário anual = 12 x mensal estimado; nenhum abaixo do piso; estrelas ganham mais que a média do clube
+    let (minimo, maximo): (i64, i64) = s.conn.query_row("SELECT MIN(salary_cents), MAX(salary_cents) FROM contracts", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert!(minimo >= 20_000 * 12 * 100, "{minimo}");
+    let estrela: f64 = s.conn.query_row("SELECT AVG(k.salary_cents) FROM contracts k JOIN external_refs r ON r.entity_id=k.player_id AND r.entity_type='player'
+        WHERE json_extract(r.raw_json,'$.star_local')=1", [], |r| r.get(0)).unwrap();
+    let comum: f64 = s.conn.query_row("SELECT AVG(k.salary_cents) FROM contracts k JOIN external_refs r ON r.entity_id=k.player_id AND r.entity_type='player'
+        WHERE json_extract(r.raw_json,'$.star_local')=0", [], |r| r.get(0)).unwrap();
+    assert!(estrela > comum * 1.3, "estrela {estrela} vs comum {comum}");
+    assert!(maximo as f64 > comum);
 }
 
 #[test]
@@ -271,7 +312,7 @@ fn dados_reais_do_brasfoot_quando_disponiveis() {
     let s = SaveManager::new(dir.path()).unwrap()
         .create_career("Brasileirão real", |c| {
             rep = Some(import_top_division(c, &ds.teams, &codes, &cfgs["BRA"],
-                &ImportSpec { country_code: "BRA".into(), top_n: None, season_year: 2026 })?);
+                &ImportSpec { country_code: "BRA".into(), top_n: None, season_year: 2026, balance: BalancePolicy::default() })?);
             Ok(())
         }).unwrap();
     let rep = rep.unwrap();
@@ -279,6 +320,9 @@ fn dados_reais_do_brasfoot_quando_disponiveis() {
     // defeito conhecido do arquivo do Corinthians (potencial 67 a 89) tem de ser detectado e avisado
     assert!(rep.invalid_potential.iter().any(|x| x.starts_with("corinthians_bra")), "{:?}", rep.invalid_potential);
     assert!(rep.extrapolated_levels.is_empty(), "{:?}", rep.extrapolated_levels);
+    // regra de caixa do usuário na Série A real: 8 clubes de nível 18 ou mais com 15 mi, 12 com 10 mi
+    assert_eq!(count(&s.conn, "SELECT COUNT(*) FROM clubs WHERE initial_balance_cents=15000000*100"), 8);
+    assert_eq!(count(&s.conn, "SELECT COUNT(*) FROM clubs WHERE initial_balance_cents=10000000*100"), 12);
     assert!(audit(&s.conn).unwrap().is_ok());
     assert_eq!(count(&s.conn, "SELECT COUNT(*) FROM matches"), 20 * 19);
     let nomes: Vec<&str> = rep.clubs.iter().map(|c| c.name.as_str()).collect();

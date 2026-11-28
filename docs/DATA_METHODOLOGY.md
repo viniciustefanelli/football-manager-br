@@ -30,16 +30,16 @@ Os nomes de campo são ofuscados; o significado foi deduzido comparando com o ed
 O Brasfoot não guarda a divisão no arquivo do time. Regra adotada: dentro de cada país, ordenar por **nível** e preencher as divisões na ordem, com os tamanhos do `.cfg`.
 Validação: no Brasil, os 20 maiores níveis são **exatamente** a Série A do save do usuário (20 de 20) e o Ituano (48º) aparece na Série C. Só a Série A foi testada de ponta a ponta; B, C e D são inferência. Empates de nível na fronteira geram aviso e desempate por nome.
 
-## O que é ESTIMADO (`data_quality='estimated'`, `ability_method='brasfoot-estimate-v2'`)
+## O que é ESTIMADO (`data_quality='estimated'`, `ability_method='brasfoot-estimate-v3'`)
 
 O arquivo de time **não contém a força do jogador** (nem salário, contrato, valor de mercado, pé, altura, cidade, data de nascimento).
 
 | Dado | Método | Qualidade |
 |---|---|---|
-| Habilidade | `9,85 + 1,79 x nível` + bônus (+8,4 destaque `f`; +9,7 estrela; +15,8 os dois, **só 4 amostras**) + dispersão estável de ±2,5 | Calibrada em **190 jogadores de 8 times** (níveis 16, 16, 18, 19, 19, 20, 20, 24). Erro RMSE **1,74** na amostra e **2,12 deixando um time de fora** (o número realista; pior caso Bayern, nível 24, 3,0). O v1 (3 times) previu 5 times que nunca tinha visto com RMSE 1,66. Fora dos níveis 16 a 24 é **extrapolação** e vem sinalizada (`ability_extrapolated`) |
+| Habilidade | `9,85 + 1,79 x nível` + bônus (+8,4 destaque `f`; +9,7 estrela; +15,8 os dois, **só 4 amostras**) + dispersão estável de ±2,5 | Calibrada em **190 jogadores de 8 times** (níveis 16, 16, 18, 19, 19, 20, 20, 24). Erro RMSE **1,74** na amostra e **2,12 deixando um time de fora** (o número realista; pior caso Bayern, nível 24, 3,0). O v1 (3 times) previu 5 times que nunca tinha visto com RMSE 1,66, e o v2 previu 14 goleiros de clubes de nível 20 a 24 (Real Madrid, Barcelona, PSG, Liverpool...) com RMSE 2,09. Fora dos níveis 16 a 24 é **extrapolação** e vem sinalizada (`ability_extrapolated`) |
 | Potencial | habilidade + `potencial_Brasfoot x (30 - idade) / 6` | arbitrário, só respeita: nunca abaixo da habilidade, cai com a idade |
-| Salário | 108.000/mês em força 46 (Japa, 1 ponto observado), +12% por ponto (suposição) | fraco |
-| Caixa inicial | `max(3,5 mi; 1,2 mi x nível)` (observado: Bayern 29,1 mi, Mirassol 15,3 mi, Ituano 10 mi) | provisório até o FinanceSystem |
+| Salário | `-1,71 + 2,27 x força + 58,71 x estrela - 6,96 x goleiro` (mil reais **por mês**, anual = 12x), piso de 20 mil | Calibrado em **50 jogadores do Cruzeiro e do Chapecoense** (força 38 a 65): RMSE 3,6 mil na amostra e 3,7 mil deixando um time de fora. O bônus de estrela vem de 4 jogadores. **Só vale para clubes brasileiros**: em força igual, clubes europeus grandes pagam até ~40 mil a mais (Barcelona 165 mil contra ~125 mil no Brasil em força 57) e o nível do time não explica; parece efeito de liga ou país. Suposição não verificada: o valor exibido pelo jogo é mensal |
+| Caixa inicial | **Regra definida pelo usuário**: R$ 15 milhões para clubes com nível acima da mediana da liga importada, R$ 10 milhões para os demais (Série A BR: 8 clubes com 15 mi, 12 com 10 mi). Valores configuráveis (`--balance-high`, `--balance-low`); o corte na mediana foi escolha minha, o usuário não o especificou | Não é estimativa a partir de dado: é decisão de design. Registrada no relatório e no bruto de cada clube |
 | Reputação (0 a 100) | `10 x reputação_Brasfoot + 2 x nível` | arbitrário |
 | Data de nascimento | ano = temporada - idade; mês e dia estáveis por hash | só o ano é informativo |
 | Fim de contrato | 1 a 3 anos, estável por hash | arbitrário |
@@ -54,4 +54,6 @@ Os valores calibrados ficam em `crates/fm-import/src/estimate.rs`, com testes qu
 - Idade dos dados varia por arquivo: times grandes parecem de 2025/26, mas alguns arquivos são antigos (o Cartagena tem o Rubén Castro com 39 anos, época 2020/21). Não há data de referência no arquivo.
 - Qualidade: 95 jogadores com idade fora de 15 a 45 e 1 nome vazio em 110.241 (são **pulados e listados** no relatório); 2 times marcados inválidos pelo próprio Brasfoot.
 - **Defeito no arquivo do Corinthians**: 30 de 34 jogadores com Potencial de 67 a 89, fora da escala 0 a 10 (o editor do usuário mostra os mesmos valores, então não é erro de leitura). O importador **ignora** o valor, usa o neutro 5 e avisa no relatório (`invalid_potential`); nunca limita a 10 em silêncio. Outros 4 casos isolados no restante da base.
-- A força real, o salário, o contrato e o valor de mercado só existem no `.sav` (não recebido).
+- O jogo tem um "Procurar jogador" que lista a base inteira (110.204 jogadores) com força, salário e valor. Os `.ban` têm 110.241; a diferença de 37 não está explicada (7 têm idade abaixo de 16 e 1 tem nome vazio).
+- A folha salarial anual estimada dos clubes da Série A (R$ 32 a 46 milhões se o salário for mensal) é maior que o caixa inicial (10 a 15 milhões): só fecha com receitas, que vêm com o FinanceSystem (Fase 4). Se o salário exibido for anual, a folha seria 12 vezes menor.
+- O contrato real (data de fim), o valor de mercado e o pé continuam sem fonte: só existem no `.sav`.

@@ -3,7 +3,7 @@ use fm_core::audit::audit;
 use fm_core::fingerprint::fingerprint;
 use fm_core::save::SaveManager;
 use fm_import::brasfoot::{load_league_configs, load_teams_dir, parse_ban};
-use fm_import::import::{import_top_division, ImportSpec};
+use fm_import::import::{import_top_division, BalancePolicy, ImportSpec};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -11,7 +11,7 @@ use std::path::PathBuf;
 fn usage() -> ! {
     eprintln!(
         "uso:\n  fm-import inspect <arquivo.ban>\n  fm-import dump <pasta_ban> <saida.jsonl>\n  fm-import countries <pasta_cfg>\n  \
-         fm-import new-career --teams <pasta_ban> --cfg <pasta_cfg> --saves <pasta_saves> --name <nome> [--country BRA] [--top N] [--year 2026]"
+         fm-import new-career --teams <pasta_ban> --cfg <pasta_cfg> --saves <pasta_saves> --name <nome> [--country BRA] [--top N] [--year 2026] [--balance-high 15000000] [--balance-low 10000000]"
     );
     std::process::exit(2)
 }
@@ -60,6 +60,13 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                 country_code: country.clone(),
                 top_n: o.get("top").map(|v| v.parse()).transpose()?,
                 season_year: o.get("year").map(|v| v.parse()).transpose()?.unwrap_or(2026),
+                balance: {
+                    let d = BalancePolicy::default();
+                    let reais = |k: &str, dflt: i64| -> Result<i64, Box<dyn std::error::Error>> {
+                        Ok(o.get(k).map(|v| v.parse::<i64>()).transpose()?.map(|r| r * 100).unwrap_or(dflt))
+                    };
+                    BalancePolicy { high_cents: reais("balance-high", d.high_cents)?, low_cents: reais("balance-low", d.low_cents)? }
+                },
             };
             let cfg = cfgs.get(&country).cloned().unwrap_or_default();
             let mgr = SaveManager::new(get("saves")?)?;
