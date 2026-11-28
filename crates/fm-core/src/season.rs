@@ -65,6 +65,8 @@ pub fn advance_season(conn: &mut Connection) -> Result<SeasonRollover> {
     }
 
     tx.execute("UPDATE seasons SET status='finished' WHERE id=?1", [&sid])?;
+    // pré-temporada: forma plena, lesões curadas, ciclo de amarelos zerado (suspensões pendentes continuam)
+    tx.execute("UPDATE player_status SET fitness=100, injured_matches=0, yellow_cards=0", [])?;
 
     // renovação automática dos contratos que vencem neste ano
     let expiring: Vec<(ContractId, PlayerId, ClubId, i64)> = tx

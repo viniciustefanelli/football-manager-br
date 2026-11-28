@@ -93,6 +93,22 @@ const CHECKS: &[(&str, &str)] = &[
     ("entidade_com_referencia_duplicada",
      "SELECT entity_type||':'||entity_id||' fonte '||source FROM external_refs
       GROUP BY entity_type, entity_id, source HAVING COUNT(*)>1"),
+    ("gols_da_partida_x_eventos",
+     "SELECT 'partida '||m.id FROM matches m WHERE EXISTS(SELECT 1 FROM match_team_stats s WHERE s.match_id=m.id)
+        AND (m.home_goals != (SELECT COUNT(*) FROM match_events e WHERE e.match_id=m.id AND e.kind='goal' AND e.club_id=m.home_club_id)
+          OR m.away_goals != (SELECT COUNT(*) FROM match_events e WHERE e.match_id=m.id AND e.kind='goal' AND e.club_id=m.away_club_id))"),
+    ("gols_da_partida_x_jogadores",
+     "SELECT 'partida '||m.id FROM matches m WHERE EXISTS(SELECT 1 FROM match_team_stats s WHERE s.match_id=m.id)
+        AND (m.home_goals != COALESCE((SELECT SUM(goals) FROM match_player_stats p WHERE p.match_id=m.id AND p.club_id=m.home_club_id),0)
+          OR m.away_goals != COALESCE((SELECT SUM(goals) FROM match_player_stats p WHERE p.match_id=m.id AND p.club_id=m.away_club_id),0))"),
+    ("estatisticas_de_partida_nao_jogada",
+     "SELECT 'partida '||m.id FROM matches m WHERE m.status!='played' AND
+        (EXISTS(SELECT 1 FROM match_team_stats s WHERE s.match_id=m.id) OR EXISTS(SELECT 1 FROM match_events e WHERE e.match_id=m.id))"),
+    ("estatisticas_de_partida_incompletas",
+     "SELECT 'partida '||match_id FROM match_team_stats GROUP BY match_id HAVING COUNT(*)!=2"),
+    ("escalacao_com_jogador_de_outro_clube",
+     "SELECT 'clube '||l.club_id||' jogador '||l.player_id FROM lineup_slots l JOIN players p ON p.id=l.player_id
+      WHERE p.club_id IS NOT l.club_id"),
     ("mais_de_um_clube_do_usuario",
      "SELECT 'clubes controlados: '||SUM(user_controlled) FROM clubs HAVING SUM(user_controlled)>1"),
 ];

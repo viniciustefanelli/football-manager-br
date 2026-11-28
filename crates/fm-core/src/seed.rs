@@ -52,7 +52,7 @@ pub fn build_synthetic_world(conn: &mut Connection, spec: &SyntheticSpec) -> Res
         for c in 0..spec.clubs_per_league {
             let club = ClubId::new();
             // forças diferentes de propósito: clubes NÃO são artificialmente equilibrados
-            let strength = 45.0 + 40.0 * (1.0 - c as f64 / spec.clubs_per_league.max(1) as f64) - 8.0 * l as f64;
+            let strength = 38.0 + 17.0 * (1.0 - c as f64 / spec.clubs_per_league.max(1) as f64) - 4.0 * l as f64;
             tx.execute(
                 "INSERT INTO clubs(id,name,short_name,country_id,league_id,city,stadium,capacity,reputation,
                    primary_color,secondary_color,initial_balance_cents,balance_cents,user_controlled,
@@ -73,10 +73,11 @@ pub fn build_synthetic_world(conn: &mut Connection, spec: &SyntheticSpec) -> Res
                 let pid = PlayerId::new();
                 tx.execute(
                     "INSERT INTO players(id,name,birth_date,nationality_id,club_id,primary_position,
-                       current_ability,potential,data_source,data_quality,last_updated)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'synthetic-generator','synthetic',?9)",
+                       current_ability,potential,data_source,data_quality,last_updated,trait1,trait2)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'synthetic-generator','synthetic',?9,?10,?11)",
                     params![pid, format!("Jogador Sintético {}-{:02}-{:02}", l + 1, c + 1, p + 1),
-                            birth.to_string(), country, club, pos, ca, pot, today.to_string()],
+                            birth.to_string(), country, club, pos, ca, pot, today.to_string(),
+                            if pos == "GK" { rng.range(0, 3) } else { rng.range(4, 13) }, if pos == "GK" { rng.range(0, 3) } else { rng.range(4, 13) }],
                 )?;
                 let years = rng.range(1, 4) as i32;
                 tx.execute(

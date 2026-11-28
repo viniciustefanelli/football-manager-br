@@ -72,6 +72,7 @@ pub fn execute_transfer(conn: &mut Connection, req: &TransferRequest, today: Dat
     // 2) novo contrato + novo clube
     new_contract(&tx, &req.player_id, &req.to_club_id, req.salary_cents, today, contract_end(today, req.contract_years))?;
     tx.execute("UPDATE players SET club_id=?2 WHERE id=?1", params![req.player_id, req.to_club_id])?;
+    tx.execute("DELETE FROM lineup_slots WHERE player_id=?1", [&req.player_id])?; // sai da escalação do clube antigo
     // 3) finanças
     if req.fee_cents > 0 {
         credit(&tx, &req.to_club_id, today, "transfer_out", -req.fee_cents, id.as_str(), "compra de jogador")?;
@@ -103,6 +104,7 @@ pub fn release_player(conn: &mut Connection, player: &PlayerId, today: Date) -> 
         params![player, today.to_string()],
     )?;
     tx.execute("UPDATE players SET club_id=NULL WHERE id=?1", [player])?;
+    tx.execute("DELETE FROM lineup_slots WHERE player_id=?1", [player])?;
     let id = TransferId::new();
     tx.execute(
         "INSERT INTO transfers(id,player_id,from_club_id,to_club_id,fee_cents,salary_cents,transfer_date,kind)

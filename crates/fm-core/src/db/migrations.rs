@@ -155,7 +155,74 @@ ALTER TABLE contracts ADD COLUMN data_quality TEXT NOT NULL DEFAULT 'unknown'
   CHECK(data_quality IN ('official','estimated','synthetic','game','unknown'));
 "#;
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3];
+/// V4 (Fase 3): características dos jogadores, estado físico, escalação e tática por clube,
+/// eventos e estatísticas das partidas simuladas pelo motor.
+const V4: &str = r#"
+-- características do Brasfoot (códigos 0 a 13); NULL = desconhecida
+ALTER TABLE players ADD COLUMN trait1 INTEGER CHECK(trait1 IS NULL OR trait1 BETWEEN 0 AND 13);
+ALTER TABLE players ADD COLUMN trait2 INTEGER CHECK(trait2 IS NULL OR trait2 BETWEEN 0 AND 13);
+
+-- sem linha = padrão (forma 100, sem lesão nem suspensão)
+CREATE TABLE player_status(
+  player_id TEXT PRIMARY KEY REFERENCES players(id),
+  fitness INTEGER NOT NULL DEFAULT 100 CHECK(fitness BETWEEN 0 AND 100),
+  injured_matches INTEGER NOT NULL DEFAULT 0 CHECK(injured_matches >= 0),
+  suspended_matches INTEGER NOT NULL DEFAULT 0 CHECK(suspended_matches >= 0),
+  yellow_cards INTEGER NOT NULL DEFAULT 0 CHECK(yellow_cards >= 0)) WITHOUT ROWID;
+
+-- tática e escalação escolhidas pelo usuário (clubes sem linha usam a escolha automática)
+CREATE TABLE club_setup(
+  club_id TEXT PRIMARY KEY REFERENCES clubs(id),
+  formation TEXT NOT NULL,
+  mentality INTEGER NOT NULL DEFAULT 0 CHECK(mentality BETWEEN -2 AND 2),
+  pressing INTEGER NOT NULL DEFAULT 0 CHECK(pressing BETWEEN -2 AND 2),
+  def_line INTEGER NOT NULL DEFAULT 0 CHECK(def_line BETWEEN -2 AND 2),
+  tempo INTEGER NOT NULL DEFAULT 0 CHECK(tempo BETWEEN -2 AND 2),
+  width INTEGER NOT NULL DEFAULT 0 CHECK(width BETWEEN -2 AND 2),
+  style INTEGER NOT NULL DEFAULT 0 CHECK(style BETWEEN -2 AND 2)) WITHOUT ROWID;
+
+-- espaços 0..10 = titulares na ordem da formação; 11..17 = banco
+CREATE TABLE lineup_slots(
+  club_id TEXT NOT NULL REFERENCES clubs(id),
+  slot INTEGER NOT NULL CHECK(slot BETWEEN 0 AND 17),
+  player_id TEXT NOT NULL REFERENCES players(id),
+  PRIMARY KEY(club_id, slot),
+  UNIQUE(club_id, player_id)) WITHOUT ROWID;
+
+CREATE TABLE match_team_stats(
+  match_id TEXT NOT NULL REFERENCES matches(id),
+  club_id TEXT NOT NULL REFERENCES clubs(id),
+  formation TEXT NOT NULL,
+  possession INTEGER NOT NULL CHECK(possession BETWEEN 0 AND 100),
+  shots INTEGER NOT NULL, shots_on_target INTEGER NOT NULL, corners INTEGER NOT NULL, fouls INTEGER NOT NULL,
+  yellow INTEGER NOT NULL, red INTEGER NOT NULL, injuries INTEGER NOT NULL, subs INTEGER NOT NULL,
+  PRIMARY KEY(match_id, club_id)) WITHOUT ROWID;
+
+CREATE TABLE match_player_stats(
+  match_id TEXT NOT NULL REFERENCES matches(id),
+  player_id TEXT NOT NULL REFERENCES players(id),
+  club_id TEXT NOT NULL REFERENCES clubs(id),
+  started INTEGER NOT NULL CHECK(started IN (0,1)),
+  minutes INTEGER NOT NULL CHECK(minutes BETWEEN 0 AND 130),
+  goals INTEGER NOT NULL, assists INTEGER NOT NULL, shots INTEGER NOT NULL, shots_on_target INTEGER NOT NULL,
+  yellow INTEGER NOT NULL, red INTEGER NOT NULL,
+  rating_x10 INTEGER NOT NULL CHECK(rating_x10 BETWEEN 0 AND 100),
+  PRIMARY KEY(match_id, player_id)) WITHOUT ROWID;
+CREATE INDEX ix_mps_player ON match_player_stats(player_id);
+
+CREATE TABLE match_events(
+  id TEXT PRIMARY KEY,
+  match_id TEXT NOT NULL REFERENCES matches(id),
+  seq INTEGER NOT NULL,
+  minute INTEGER NOT NULL CHECK(minute BETWEEN 0 AND 130),
+  kind TEXT NOT NULL CHECK(kind IN ('goal','yellow','red','injury','sub')),
+  club_id TEXT NOT NULL REFERENCES clubs(id),
+  player_id TEXT NOT NULL REFERENCES players(id),
+  other_player_id TEXT REFERENCES players(id),
+  UNIQUE(match_id, seq)) WITHOUT ROWID;
+"#;
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
 pub const LATEST_VERSION: i64 = MIGRATIONS.len() as i64;
 
 pub fn current_version(conn: &Connection) -> Result<i64> {

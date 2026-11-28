@@ -251,12 +251,13 @@ pub fn import_top_division(
             let id = PlayerId::new();
             tx.execute(
                 "INSERT INTO players(id,name,birth_date,nationality_id,club_id,primary_position,current_ability,potential,
-                   data_source,data_quality,last_updated,field_side,ability_method)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'estimated',?10,?11,?12)",
+                   data_source,data_quality,last_updated,field_side,ability_method,trait1,trait2)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'estimated',?10,?11,?12,?13,?14)",
                 params![
                     id, p.name.trim(), estimate::birth_date(p.age, spec.season_year, &key).to_string(),
                     country_ids[&p.nationality_id], club, estimate::position(p.position, p.left_sided).unwrap(),
-                    ca, pot, SOURCE, ref_date, if p.left_sided { "L" } else { "R" }, estimate::METHOD
+                    ca, pot, SOURCE, ref_date, if p.left_sided { "L" } else { "R" }, estimate::METHOD,
+                    (0..=13).contains(&p.trait1).then_some(p.trait1), (0..=13).contains(&p.trait2).then_some(p.trait2)
                 ],
             )?;
             tx.execute(
