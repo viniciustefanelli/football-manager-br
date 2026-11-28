@@ -422,14 +422,14 @@ impl<R: BufRead, W: Write> Game<R, W> {
         self.say(&format!("\nFormação {}   |   mentalidade {:+}  pressão {:+}  linha {:+}  ritmo {:+}  largura {:+}  estilo {:+}",
             s.formation, s.tactics.mentality, s.tactics.pressing, s.tactics.def_line, s.tactics.tempo, s.tactics.width, s.tactics.style));
         for (i, id) in s.xi.iter().enumerate() {
-            let line = match find(id) { Some((n, m)) => format!("{} {} #{n:<2} {}  força {:.0}{}", rpad(&(i + 1).to_string(), 2), pad(role_pt(f.slots[i]), 4), pad(&m.card.name, 22), m.card.ability,
+            let line = match find(id) { Some((n, m)) => format!("{} {} #{:<2} {}  força {:.0}{}", rpad(&(i + 1).to_string(), 2), pad(role_pt(f.slots[i]), 4), n + 1, pad(&m.card.name, 22), m.card.ability,
                               m.unavailable_reason().map(|r| format!("  [{r}]")).unwrap_or_default()), None => "?".into() };
             self.say(&line);
         }
         self.say("Banco:");
         for (i, id) in s.bench.iter().enumerate() {
             if let Some((n, m)) = find(id) {
-                self.say(&format!("{} {} #{n:<2} {}  força {:.0}", rpad(&(i + 12).to_string(), 2), pad(role_pt(m.card.natural), 4), pad(&m.card.name, 22), m.card.ability));
+                self.say(&format!("{} {} #{:<2} {}  força {:.0}", rpad(&(i + 12).to_string(), 2), pad(role_pt(m.card.natural), 4), n + 1, pad(&m.card.name, 22), m.card.ability));
             }
         }
         Ok(())
@@ -556,9 +556,6 @@ impl<R: BufRead, W: Write> Game<R, W> {
             let mark = if m.involves_user { ">>" } else { "  " };
             self.say(&format!("{mark} {} {} x {} {}", pad(&m.home, 22), m.goals[0], m.goals[1], m.away));
             if m.involves_user {
-                for (min, side, who) in &m.scorers {
-                    self.say(&format!("       {min}' gol de {who} ({})", if *side == 0 { &m.home } else { &m.away }));
-                }
                 self.match_detail(&m.match_id)?;
             }
         }
@@ -572,7 +569,7 @@ impl<R: BufRead, W: Write> Game<R, W> {
         let (events, stats): (Vec<(i64, String, String, String, Option<String>)>, Vec<(String, i64, i64, i64, i64, i64, i64, i64, String)>) = {
             let c = self.conn()?;
             let ev = c.prepare("SELECT e.minute,e.kind,cl.name,p.name,o.name FROM match_events e JOIN clubs cl ON cl.id=e.club_id JOIN players p ON p.id=e.player_id
-                                LEFT JOIN players o ON o.id=e.other_player_id WHERE e.match_id=?1 AND e.kind!='goal' ORDER BY e.seq")?
+                                LEFT JOIN players o ON o.id=e.other_player_id WHERE e.match_id=?1 ORDER BY e.seq")?
                 .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<std::result::Result<_, _>>()?;
             let st = c.prepare("SELECT cl.name,s.possession,s.shots,s.shots_on_target,s.corners,s.fouls,s.yellow,s.red,s.formation FROM match_team_stats s
                                 JOIN clubs cl ON cl.id=s.club_id JOIN matches m ON m.id=s.match_id WHERE s.match_id=?1 ORDER BY (s.club_id=m.home_club_id) DESC")?
@@ -581,6 +578,7 @@ impl<R: BufRead, W: Write> Game<R, W> {
         };
         for (min, kind, club, who, other) in events {
             let txt = match kind.as_str() {
+                "goal" => match other { Some(a) => format!("GOL de {who} (assistência de {a})"), None => format!("GOL de {who}") },
                 "yellow" => format!("cartão amarelo para {who}"), "red" => format!("EXPULSÃO de {who}"), "injury" => format!("{who} se lesionou"),
                 _ => format!("substituição: sai {who}, entra {}", other.unwrap_or_default()),
             };

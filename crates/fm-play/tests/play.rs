@@ -130,3 +130,31 @@ fn carreira_real_do_brasfoot_pelo_terminal_quando_disponivel() {
     let media = gols as f64 / 80.0;
     assert!((1.6..=3.8).contains(&media), "média de gols da Série A real simulada: {media:.2}");
 }
+
+/// O número mostrado ao lado de cada jogador na tela de escalação é o MESMO da tela de elenco
+/// (um deslocamento de 1 faria o usuário escolher o jogador errado com `trocar`).
+#[test]
+fn numeros_do_elenco_e_da_escalacao_sao_os_mesmos_e_trocar_usa_esse_numero() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run(dir.path(), "1\nNúmeros\n2\n1\n1\n0\n3\n");
+    // do elenco: "<nº> <pos> <nome>"
+    // linha do elenco: nº (3 colunas) + espaço, posição (4) + espaço, nome (24 colunas)...
+    let squad: Vec<(usize, String)> = out.lines().filter_map(|l| {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        (w.len() > 3 && w[0].parse::<usize>().is_ok() && ["GOL", "ZAG", "LE", "LD", "VOL", "MEI", "MEO", "PTE", "PTD", "ATA"].contains(&w[1]) && !l.contains('#'))
+            .then(|| (w[0].parse().unwrap(), l.chars().skip(9).take(24).collect::<String>().trim().to_string()))
+    }).collect();
+    assert!(squad.len() >= 20, "elenco lido: {}", squad.len());
+    // escolhe o último atacante do elenco, põe na vaga 11 e confere na tela de escalação
+    let (n, nome) = squad.last().cloned().unwrap();
+    let out2 = run(dir.path(), &format!("2\n1\n2\ntrocar 11 {n}\nok\n0\n3\n"));
+    let chave = |nome: &str| -> String { nome.chars().take(20).collect() }; // as telas cortam o nome em larguras diferentes
+    let linha = out2.lines().filter(|l| l.contains(&format!("#{n} ")) && l.contains(&chave(&nome))).last().expect("jogador escolhido deve aparecer com o número do elenco");
+    assert!(linha.trim_start().starts_with("11 "), "o jogador {n} ({nome}) deveria estar na vaga 11: {linha}");
+    // todo "#k" da tela de escalação aponta para o nome certo do elenco
+    for l in out2.lines().filter(|l| l.contains('#') && l.contains("força")) {
+        let k: usize = l.split('#').nth(1).unwrap().split_whitespace().next().unwrap().parse().unwrap();
+        let (_, nome_k) = squad.iter().find(|(i, _)| *i == k).unwrap();
+        assert!(l.contains(&chave(nome_k)), "#{k} deveria ser {nome_k}: {l}");
+    }
+}
