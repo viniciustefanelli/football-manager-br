@@ -1,0 +1,9 @@
+target/
+*.sqlite
+*.fmcareer
+# dados do Brasfoot são de terceiros: nunca versionar
+*.ban
+*.cfg
+*.ces
+*.sav
+brasfoot-dados/

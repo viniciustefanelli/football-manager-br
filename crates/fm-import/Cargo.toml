@@ -1,0 +1,23 @@
+[package]
+name = "fm-import"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "fm_import"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fm-import"
+path = "src/main.rs"
+
+[dependencies]
+fm-core = { path = "../fm-core" }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
