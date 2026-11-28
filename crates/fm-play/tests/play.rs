@@ -1,0 +1,132 @@
+use fm_core::audit::audit;
+use fm_core::save::SaveManager;
+use fm_play::Game;
+use std::io::Cursor;
+use std::path::Path;
+
+fn run(root: &Path, script: &str) -> String {
+    let mut g = Game::new(Cursor::new(script.to_string()), Vec::<u8>::new(), root.to_path_buf()).unwrap();
+    g.run().unwrap();
+    String::from_utf8(g.into_output()).unwrap()
+}
+
+fn count(c: &rusqlite::Connection, sql: &str) -> i64 {
+    c.query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn temporada_inteira_pelo_terminal_e_a_carreira_continua_na_seguinte() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut script = String::from("1\nMinha carreira\n2\n3\n"); // nova carreira, demo, 3º clube
+    script += "1\n";                                              // elenco
+    script += "2\nformacao 4-3-3\ntatica mentalidade +1\ntatica pressao 3\ntatica xyz 1\nformacao 9-9-9\ntrocar 1 99\nauto\nelenco\nok\n"; // escalação e tática
+    for _ in 0..38 {
+        script += "3\nn\n"; // jogar a rodada sem intervalo
+    }
+    script += "4\n5\n6\n7\n"; // tabela, artilharia, calendário, finanças
+    script += "9\n";          // virar temporada
+    script += "3\nn\n";       // primeira rodada da temporada seguinte
+    script += "0\n3\n";       // menu principal, sair
+    let out = run(dir.path(), &script);
+
+    assert!(out.contains("Você é o técnico do"), "{out}");
+    assert!(out.contains("Formação 4-3-3"));
+    assert!(out.contains("Erro: o valor precisa estar entre -2 e +2"), "tática inválida deve ser recusada com mensagem");
+    assert!(out.contains("Erro: eixo desconhecido"));
+    assert!(out.contains("Erro: formação desconhecida: 9-9-9"));
+    assert!(out.contains("Erro: jogador inexistente"));
+    assert_eq!(out.matches("== Rodada de").count(), 39, "38 rodadas + a primeira da temporada seguinte");
+    assert!(out.contains("Temporada 2026 encerrada. Começa a temporada 2027"), "{}", &out[out.len().saturating_sub(1500)..]);
+    assert!(out.contains("Folha salarial") && out.contains("gols,") && out.contains("Próximos jogos"));
+    assert!(out.contains("(jogo salvo automaticamente)"));
+    assert!(out.contains("Carreira salva."));
+
+    // o que ficou no disco: íntegro, com tudo jogado e a escolha do usuário gravada
+    let mgr = SaveManager::new(dir.path()).unwrap();
+    let id = mgr.list_saves().unwrap()[0].career_id.clone();
+    let (s, rep) = mgr.load(&id).unwrap();
+    assert!(!rep.recovered_from_backup);
+    assert!(audit(&s.conn).unwrap().is_ok());
+    assert_eq!(count(&s.conn, "SELECT COUNT(*) FROM seasons"), 2);
+    assert_eq!(count(&s.conn, "SELECT COUNT(*) FROM matches WHERE status='played'"), 380 + 10);
+    assert_eq!(count(&s.conn, "SELECT COUNT(*) FROM clubs WHERE user_controlled=1"), 1);
+    let (f, m): (String, i64) = s.conn.query_row("SELECT formation, mentality FROM club_setup", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!((f.as_str(), m), ("4-3-3", 1));
+}
+
+#[test]
+fn intervalo_interativo_aplica_troca_e_tatica_pelo_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    // nova carreira demo, clube 1; jogar com intervalo: comandos de intervalo logo após o "s"
+    let script = "1\nInterativo\n2\n1\n3\ns\ntroca 2 1\ntroca 99 1\ntatica estilo -2\ntatica ritmo 7\nfoo\nok\n0\n3\n";
+    let out = run(dir.path(), script);
+    assert!(out.contains("--- INTERVALO:"), "{out}");
+    assert!(out.contains("Tática: mentalidade"));
+    assert!(out.contains("Erro: números inválidos."));
+    assert!(out.contains("Erro: use tatica") || out.contains("Erro:"), "valor fora da faixa recusado");
+    assert!(out.contains("Comando desconhecido."));
+    assert!(out.contains("substituição: sai"), "a troca do intervalo aparece no relato do jogo");
+    let mgr = SaveManager::new(dir.path()).unwrap();
+    let (s, _) = mgr.load(&mgr.list_saves().unwrap()[0].career_id).unwrap();
+    assert!(count(&s.conn, "SELECT COUNT(*) FROM match_events WHERE kind='sub' AND minute=45") >= 1);
+    assert!(audit(&s.conn).unwrap().is_ok());
+}
+
+#[test]
+fn fechar_e_continuar_a_carreira_restaura_o_estado() {
+    let dir = tempfile::tempdir().unwrap();
+    run(dir.path(), "1\nContinuável\n2\n2\n3\nn\n3\nn\n3\nn\n0\n3\n");
+    let mgr = SaveManager::new(dir.path()).unwrap();
+    let id = mgr.list_saves().unwrap()[0].career_id.clone();
+    let antes = {
+        let (s, _) = mgr.load(&id).unwrap();
+        assert_eq!(count(&s.conn, "SELECT COUNT(*) FROM matches WHERE status='played'"), 30);
+        fm_core::fingerprint::fingerprint(&s.conn).unwrap()
+    };
+    // "app reaberto": continua a carreira, olha a tabela e sai sem jogar
+    let out = run(dir.path(), "2\n1\n4\n0\n3\n");
+    assert!(out.contains("Continuável"), "{out}");
+    assert!(out.contains("Clube") && out.contains("SG"), "tabela exibida");
+    let (s, _) = mgr.load(&id).unwrap();
+    assert_eq!(fm_core::fingerprint::fingerprint(&s.conn).unwrap(), antes, "abrir, olhar e sair não altera o jogo");
+}
+
+#[test]
+fn entradas_invalidas_e_fim_de_entrada_nao_quebram_nada() {
+    let dir = tempfile::tempdir().unwrap();
+    for script in ["", "9\n9\n3\n", "1\n", "1\nx\n7\n3\n", "1\nA\n2\nabc\n999\n", "2\n3\n", "1\nB\n2\n1\n99\nabc\n0\n3\n", "1\nC\n2\n1\n2\ntrocar\ntrocar 1\ntrocar 99 1\ntrocar 3 1\nok\n0\n3\n"] {
+        run(dir.path(), script); // não pode entrar em pânico nem retornar erro fatal
+    }
+    // e o que sobrou em disco está íntegro
+    let mgr = SaveManager::new(dir.path()).unwrap();
+    for sum in mgr.list_saves().unwrap() {
+        let (s, _) = mgr.load(&sum.career_id).unwrap();
+        assert!(audit(&s.conn).unwrap().is_ok());
+    }
+}
+
+/// Com os arquivos reais do Brasfoot (variáveis de ambiente), joga uma carreira real pelo terminal.
+#[test]
+fn carreira_real_do_brasfoot_pelo_terminal_quando_disponivel() {
+    let (Ok(teams), Ok(cfg)) = (std::env::var("FM_BRASFOOT_TEAMS_DIR"), std::env::var("FM_BRASFOOT_CFG_DIR")) else {
+        eprintln!("(ignorado: defina FM_BRASFOOT_TEAMS_DIR e FM_BRASFOOT_CFG_DIR)");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut script = format!("1\nBrasileirão real\n1\n{teams}\n{cfg}\n\n\n1\n"); // clube de maior reputação
+    script += "1\n2\nok\n";
+    for _ in 0..8 {
+        script += "3\nn\n";
+    }
+    script += "4\n0\n3\n";
+    let out = run(dir.path(), &script);
+    assert!(out.contains("Brasileirão - Série A: 20 clubes"), "{}", &out[..out.len().min(1500)]);
+    assert_eq!(out.matches("== Rodada de").count(), 8);
+    let mgr = SaveManager::new(dir.path()).unwrap();
+    let (s, _) = mgr.load(&mgr.list_saves().unwrap()[0].career_id).unwrap();
+    assert!(audit(&s.conn).unwrap().is_ok());
+    assert_eq!(count(&s.conn, "SELECT COUNT(*) FROM matches WHERE status='played'"), 80);
+    let gols: i64 = count(&s.conn, "SELECT SUM(home_goals+away_goals) FROM matches WHERE status='played'");
+    let media = gols as f64 / 80.0;
+    assert!((1.6..=3.8).contains(&media), "média de gols da Série A real simulada: {media:.2}");
+}

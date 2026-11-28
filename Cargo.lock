@@ -152,6 +152,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fm-play"
+version = "0.1.0"
+dependencies = [
+ "fm-core",
+ "fm-import",
+ "rusqlite",
+ "tempfile",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"

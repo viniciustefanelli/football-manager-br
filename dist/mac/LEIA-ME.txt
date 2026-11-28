@@ -1,0 +1,46 @@
+FOOTBALL MANAGER BR  (versao de teste da Fase 3)
+Para Mac com chip Apple (M1, M2, M3, M4), macOS 11 ou mais novo.
+NAO funciona em Mac com processador Intel.
+
+COMO ABRIR (primeira vez)
+1. Descompacte esta pasta, por exemplo na Mesa.
+2. Abra o Terminal (Spotlight: digite Terminal) e rode, uma linha por vez.
+   Dica: digite "cd " e arraste a pasta para a janela do Terminal.
+
+   cd ~/Desktop/FootballManagerBR
+   xattr -dr com.apple.quarantine .
+   chmod +x fm-play Jogar.command
+   ./fm-play
+
+   O comando xattr tira o bloqueio que o macOS poe em programas baixados da internet.
+3. Nas proximas vezes basta dar dois cliques em Jogar.command
+   (se o macOS reclamar, clique com o botao direito e escolha Abrir).
+
+NOVA CARREIRA COM OS DADOS DO SEU BRASFOOT
+No menu: 1 (Nova carreira), um nome, depois 1 (Brasfoot). O jogo pede duas pastas.
+Nao precisa copiar nada: aponte para o proprio aplicativo do Brasfoot
+(ou arraste as pastas para a janela do Terminal):
+
+   /Applications/SEU-BRASFOOT.app/Contents/Resources/teams
+   /Applications/SEU-BRASFOOT.app/Contents/Resources/conf_ligas_nacionais
+
+Pais: BRA. Ano: 2026. Os arquivos do Brasfoot so sao LIDOS, e ficam no seu Mac.
+Sem o Brasfoot, a opcao 2 cria uma carreira de demonstracao com clubes ficticios.
+
+COMO JOGAR
+- 1 Elenco | 2 Escalacao e tatica | 3 Jogar proxima rodada | 4 Classificacao
+- 5 Artilharia | 6 Calendario | 7 Financas | 8 Salvar | 9 Virar temporada
+- Na Escalacao: formacao 4-3-3 | tatica pressao +1 | trocar <vaga> <n do elenco> | auto | ajuda
+  Eixos de tatica: mentalidade, pressao, linha, ritmo, largura, estilo (de -2 a +2).
+- Ao jogar a rodada, responda s para acompanhar a sua partida com intervalo:
+  aos 45 minutos voce pode fazer trocas e mudar a tatica.
+- O jogo salva sozinho depois de cada rodada.
+  Os saves ficam em: ~/Library/Application Support/FootballManagerBR/saves
+  Copie essa pasta de vez em quando para guardar o seu progresso.
+
+LIMITES DESTA VERSAO
+- Ainda nao tem mercado de transferencias, receitas nem evolucao dos jogadores (Fase 4).
+- Forca dos jogadores, salarios e caixa inicial sao ESTIMADOS a partir dos arquivos do Brasfoot.
+- A interface e de texto. A versao com janelas vem depois.
+- Foi compilada em Linux para Mac e AINDA NAO foi aberta num Mac de verdade.
+  Se algo falhar ao abrir, copie a mensagem de erro e envie.

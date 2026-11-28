@@ -2,11 +2,32 @@ name: ci
 on: [push, pull_request]
 jobs:
   test:
-    strategy:
-      matrix:
-        os: [macos-14, ubuntu-latest]   # macos-14 = Apple Silicon (aarch64)
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --release --workspace
+
+  # O runner de macOS (Apple Silicon) não está disponível para este repositório
+  # ("macos-14-arm64-us-default is not supported"). O binário do Mac é gerado por
+  # compilação cruzada a partir do Linux, com zig como ligador.
+  mac-binary:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - run: pip install ziglang
+      - run: cargo install cargo-zigbuild --locked
+      - run: MACOSX_DEPLOYMENT_TARGET=11.0 cargo zigbuild --release --target aarch64-apple-darwin -p fm-play
+      - run: |
+          mkdir FootballManagerBR
+          cp target/aarch64-apple-darwin/release/fm-play FootballManagerBR/
+          cp dist/mac/Jogar.command dist/mac/LEIA-ME.txt FootballManagerBR/
+          chmod +x FootballManagerBR/fm-play FootballManagerBR/Jogar.command
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FootballManagerBR-mac-arm64
+          path: FootballManagerBR

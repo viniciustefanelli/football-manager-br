@@ -1,0 +1,20 @@
+[package]
+name = "fm-play"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "fm_play"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fm-play"
+path = "src/main.rs"
+
+[dependencies]
+fm-core = { path = "../fm-core" }
+fm-import = { path = "../fm-import" }
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "3"

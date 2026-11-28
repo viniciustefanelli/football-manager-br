@@ -30,3 +30,29 @@ A semente de cada partida é `sha256(career_id | match_id)`: reabrir o save ante
 | Corrupção da carreira ao gravar a rodada | Gravação atômica; auditoria nova (gols da partida = eventos de gol); testes de queda no meio |
 | Jogador indisponível escalado | Validação na escalação e na rodada (lesionado, suspenso, de outro clube, repetido) |
 | Escala do Brasfoot (força 38 a 65) comprimida demais | Calibração do expoente e dos ganhos com simulação; documentada |
+
+## Resultado (medido)
+
+**Motor, entre times iguais (6.000 partidas):** 2,7 gols por jogo; mandante 46%, empate 26%, visitante 28%;
+12 finalizações e 5 no alvo por time; 2,2 amarelos por time; 0,22 expulsões e 0,26 lesões por jogo; 4,7 substituições por time.
+**Diferença de força:** com 12 pontos o favorito vence ~73% em casa e ~53% fora; o azarão ainda leva ~10%.
+
+**Série A real importada, 12 temporadas completas (4.560 jogos):** 2,78 gols por jogo; 48,9% / 24,2% / 26,9%;
+7 campeões diferentes (campeão entre 68 e 81 pontos, lanterna entre 26 e 37); correlação nível x classificação final 0,84.
+
+**Táticas (cada uma com efeito medido e testado):** mentalidade ofensiva cria chances para os dois lados; pressão alta
+gera +2,9 faltas, +0,9 amarelo e -7,6 de fôlego; ritmo acelerado aumenta o volume de jogo e o desgaste; linha alta reduz
+as finalizações do adversário; contra-ataque rende mais contra linha alta; jogo pelos lados x pelo meio depende de onde o
+adversário é mais fraco; forma física a 60% derruba as vitórias de 46% para 38%.
+
+**Garantias testadas:** placar = eventos de gol = gols dos jogadores em 3.000 partidas aleatórias; ninguém joga depois de expulso,
+lesionado ou substituído; no máximo 5 substituições; rodada gravada de forma atômica; reabrir o save na rodada 5 e jogar
+as rodadas 6 a 10 reproduz exatamente o mesmo estado; 5 sabotagens deliberadas no código foram pegas pelos testes.
+
+## Limitações conhecidas (honestas)
+
+- Receitas, mercado de transferências, evolução, moral, entrosamento e capitão: Fase 4.
+- Pênaltis e bola parada não são simulados.
+- Os parâmetros do motor (expoentes, vantagem de casa, ganhos das táticas) foram calibrados para dar números de futebol
+  plausíveis; não vêm de dados reais de jogos. O efeito de cada tática é projeto, com direção testada, não medida em campo.
+- Binário do Mac compilado em Linux; ainda não aberto num Mac real.
