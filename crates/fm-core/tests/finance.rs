@@ -31,9 +31,11 @@ fn receitas_e_despesas_batem_com_o_livro_caixa() {
     let mgr = fm_core::save::SaveManager::new(dir.path()).unwrap();
     let mut s = new_career(&mgr, "Livro-caixa", &spec(1, 10, 25));
     let me = first_club(&s.conn);
+    // clube do usuário: a IA do mercado não mexe no elenco dele, então a folha fica fixa no período
+    fm_core::matchday::set_user_club(&s.conn, &me).unwrap();
     let p = profile(&s.conn, &me).unwrap();
     for _ in 0..6 {
-        play_next_round(&mut s.conn, None, None).unwrap();
+        play_next_round(&mut s.conn, Some(&me), None).unwrap();
     }
     assert!(audit(&s.conn).unwrap().is_ok(), "{:?}", audit(&s.conn).unwrap().issues);
     let cat = |c: &str| -> i64 { s.conn.query_row("SELECT COALESCE(SUM(amount_cents),0) FROM ledger WHERE club_id=?1 AND category=?2", rusqlite::params![&me, c], |r| r.get(0)).unwrap() };
