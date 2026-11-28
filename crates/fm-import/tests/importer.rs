@@ -75,8 +75,8 @@ fn importa_os_maiores_niveis_do_pais_e_gera_a_temporada() {
     assert_eq!(count(&s.conn, "SELECT COUNT(*) FROM matches"), 4 * 3, "calendário de pontos corridos");
     assert_eq!(count(&s.conn, "SELECT COUNT(*) FROM contracts WHERE status='active'"), 48);
     assert!(rep.players_skipped.is_empty());
-    // Flamengo 21, Cruzeiro 20 e Mirassol 19 estão na faixa calibrada (19..=24); o Bahia (18) não
-    assert_eq!(rep.extrapolated_levels, vec![18]);
+    // níveis 18 a 21 estão dentro da faixa calibrada (16..=24)
+    assert_eq!(rep.extrapolated_levels, Vec::<i32>::new());
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn toda_entidade_tem_origem_estimativas_marcadas_e_registro_bruto() {
             (SELECT 1 FROM external_refs r WHERE r.entity_type='{tipo}' AND r.entity_id=t.id AND r.source='brasfoot-local')"));
         assert_eq!(sem_ref, 0, "{tabela} sem referência de origem");
     }
-    assert_eq!(count(c, "SELECT COUNT(*) FROM players WHERE data_quality!='estimated' OR data_source!='brasfoot-local' OR ability_method!='brasfoot-estimate-v1'"), 0);
+    assert_eq!(count(c, &format!("SELECT COUNT(*) FROM players WHERE data_quality!='estimated' OR data_source!='brasfoot-local' OR ability_method!='{}'", fm_import::estimate::METHOD)), 0);
     assert_eq!(count(c, "SELECT COUNT(*) FROM contracts WHERE data_quality!='estimated'"), 0);
     assert_eq!(count(c, "SELECT COUNT(*) FROM clubs WHERE data_quality!='estimated'"), 0);
     assert_eq!(count(c, "SELECT COUNT(*) FROM players WHERE field_side IS NULL"), 0);
@@ -168,10 +168,44 @@ fn empate_de_nivel_na_fronteira_gera_aviso() {
 fn niveis_fora_da_calibracao_sao_sinalizados_como_extrapolados() {
     let dir = tempfile::tempdir().unwrap();
     let (s, rep) = nova_carreira(&SaveManager::new(dir.path()).unwrap(), Some(6));
-    assert!(rep.extrapolated_levels.contains(&6) && rep.extrapolated_levels.contains(&11) && rep.extrapolated_levels.contains(&18));
+    assert_eq!(rep.extrapolated_levels, vec![6, 11]);
     assert!(rep.warnings.iter().any(|w| w.contains("EXTRAPOLADA")));
     let extra: i64 = count(&s.conn, "SELECT COUNT(*) FROM external_refs WHERE entity_type='player' AND raw_json LIKE '%\"ability_extrapolated\":true%'");
     assert!(extra > 0);
+}
+
+#[test]
+fn potencial_fora_de_0_a_10_nao_e_escondido_nem_inflado() {
+    // espelha o defeito real do arquivo do Corinthians: potenciais de 67 a 89
+    let mut ps = jogadores(12, "x");
+    for p in ps.iter_mut().take(5) {
+        p.potential = 75;
+    }
+    let ruim = parse_ban(&ban_bytes(&TestTeam { slug: "defeituoso", name: "Defeituoso", country: 29, level: 20, reputation: 3, players: ps.clone() })).unwrap();
+    let mut ref_ps = ps.clone();
+    for p in ref_ps.iter_mut().take(5) {
+        p.potential = 5; // o neutro
+    }
+    let neutro = parse_ban(&ban_bytes(&TestTeam { slug: "defeituoso", name: "Defeituoso", country: 29, level: 20, reputation: 3, players: ref_ps })).unwrap();
+    let outro = parse_ban(&ban_bytes(&TestTeam { slug: "ok", name: "Ok", country: 29, level: 19, reputation: 1, players: jogadores(12, "o") })).unwrap();
+    let codes = BTreeMap::from([(29, "BRA".to_string()), (11, "ARG".to_string())]);
+    let rodar = |t: &BanTeam| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rep = None;
+        let s = SaveManager::new(dir.path()).unwrap()
+            .create_career("P", |c| { rep = Some(import_top_division(c, &[t.clone(), outro.clone()], &codes, &[], &spec(Some(2)))?); Ok(()) }).unwrap();
+        let pots: Vec<(String, i64)> = s.conn.prepare("SELECT r.external_id, p.potential FROM players p JOIN external_refs r
+            ON r.entity_id=p.id AND r.entity_type='player' WHERE r.external_id LIKE 'defeituoso|%' ORDER BY 1").unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|x| x.unwrap()).collect();
+        let marcados = count(&s.conn, "SELECT COUNT(*) FROM external_refs WHERE entity_type='player' AND json_extract(raw_json,'$.potential_invalid')=1");
+        (rep.unwrap(), pots, marcados)
+    };
+    let (rep, pots, marcados) = rodar(&ruim);
+    let (_, pots_neutro, marcados_neutro) = rodar(&neutro);
+    assert_eq!(pots, pots_neutro, "potencial 75 deve virar o neutro, não 10 nem 100");
+    assert_eq!((marcados, marcados_neutro), (5, 0));
+    assert_eq!(rep.invalid_potential, vec!["defeituoso: 5 jogadores".to_string()]);
+    assert!(rep.warnings.iter().any(|w| w.contains("Potencial fora de 0..=10")));
 }
 
 #[test]
@@ -242,6 +276,9 @@ fn dados_reais_do_brasfoot_quando_disponiveis() {
         }).unwrap();
     let rep = rep.unwrap();
     assert_eq!(rep.clubs.len(), 20);
+    // defeito conhecido do arquivo do Corinthians (potencial 67 a 89) tem de ser detectado e avisado
+    assert!(rep.invalid_potential.iter().any(|x| x.starts_with("corinthians_bra")), "{:?}", rep.invalid_potential);
+    assert!(rep.extrapolated_levels.is_empty(), "{:?}", rep.extrapolated_levels);
     assert!(audit(&s.conn).unwrap().is_ok());
     assert_eq!(count(&s.conn, "SELECT COUNT(*) FROM matches"), 20 * 19);
     let nomes: Vec<&str> = rep.clubs.iter().map(|c| c.name.as_str()).collect();

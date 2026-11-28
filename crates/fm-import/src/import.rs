@@ -41,6 +41,8 @@ pub struct ImportReport {
     pub countries_created: usize,
     pub countries_without_name: Vec<String>,
     pub extrapolated_levels: Vec<i32>,
+    /// Clubes cujo arquivo traz Potencial fora de 0..=10 (defeito do dado): "slug: N jogadores".
+    pub invalid_potential: Vec<String>,
     pub warnings: Vec<String>,
 }
 
@@ -197,6 +199,7 @@ pub fn import_top_division(
 
         let mut seen: HashMap<String, usize> = HashMap::new();
         let mut imported = 0;
+        let mut bad_potential = 0;
         for p in &t.players {
             if let Some(why) = skip_reason(p) {
                 report.players_skipped.push(format!("{} / {}: {why}", t.slug, p.name));
@@ -209,7 +212,12 @@ pub fn import_top_division(
             *k += 1;
 
             let (ca, extra) = estimate::ability(t.level, p.tier_f, p.star_local || p.star_world, &key);
-            let pot = estimate::potential(ca, p.age, p.potential);
+            // Potencial fora de 0..=10 é defeito do arquivo: NÃO se aproveita (nem se limita a 10), usa-se o neutro
+            let pot_ok = estimate::potential_in_range(p.potential);
+            if !pot_ok {
+                bad_potential += 1;
+            }
+            let pot = estimate::potential(ca, p.age, if pot_ok { p.potential } else { estimate::NEUTRAL_POTENTIAL });
             let id = PlayerId::new();
             tx.execute(
                 "INSERT INTO players(id,name,birth_date,nationality_id,club_id,primary_position,current_ability,potential,
@@ -232,8 +240,12 @@ pub fn import_top_division(
             let mut raw = serde_json::to_value(p)?;
             raw["ability_extrapolated"] = extra.into();
             raw["team_level"] = t.level.into();
+            raw["potential_invalid"] = (!pot_ok).into();
             add_ref(&tx, "player", id.as_str(), &key, &ref_date, &raw)?;
             imported += 1;
+        }
+        if bad_potential > 0 {
+            report.invalid_potential.push(format!("{}: {bad_potential} jogadores", t.slug));
         }
         report.players_imported += imported;
         report.clubs.push(ClubLine { slug: t.slug.clone(), name: t.name.clone(), level: t.level, players: imported });
@@ -246,6 +258,12 @@ pub fn import_top_division(
         ));
     }
 
+    if !report.invalid_potential.is_empty() {
+        report.warnings.push(format!(
+            "Potencial fora de 0..=10 no arquivo de origem (valor ignorado, usado o neutro {}): {}",
+            estimate::NEUTRAL_POTENTIAL, report.invalid_potential.join("; ")
+        ));
+    }
     season::start_season(&tx, spec.season_year)?;
     tx.commit()?;
     Ok(report)
