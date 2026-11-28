@@ -13,6 +13,7 @@ pub mod error;
 pub mod finance;
 pub mod fingerprint;
 pub mod ids;
+pub mod market;
 pub mod matchday;
 pub mod rng;
 pub mod valuation;

@@ -229,7 +229,25 @@ ALTER TABLE matches ADD COLUMN attendance INTEGER CHECK(attendance IS NULL OR at
 ALTER TABLE matches ADD COLUMN ticket_price_cents INTEGER CHECK(ticket_price_cents IS NULL OR ticket_price_cents > 0);
 "#;
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
+/// V6 (Fase 4): propostas de outros clubes pelos jogadores do usuário.
+const V6: &str = r#"
+CREATE TABLE transfer_offers(
+  id TEXT PRIMARY KEY,
+  player_id TEXT NOT NULL REFERENCES players(id),
+  buyer_club_id TEXT NOT NULL REFERENCES clubs(id),
+  seller_club_id TEXT NOT NULL REFERENCES clubs(id),
+  fee_cents INTEGER NOT NULL CHECK(fee_cents >= 0),
+  salary_cents INTEGER NOT NULL CHECK(salary_cents > 0),
+  years INTEGER NOT NULL CHECK(years BETWEEN 1 AND 5),
+  status TEXT NOT NULL CHECK(status IN ('pending','accepted','rejected','withdrawn','expired')),
+  created_date TEXT NOT NULL,
+  expires_date TEXT NOT NULL,
+  resolved_date TEXT,
+  CHECK(buyer_club_id != seller_club_id)) WITHOUT ROWID;
+CREATE INDEX ix_offers_seller ON transfer_offers(seller_club_id, status);
+"#;
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
 pub const LATEST_VERSION: i64 = MIGRATIONS.len() as i64;
 
 pub fn current_version(conn: &Connection) -> Result<i64> {

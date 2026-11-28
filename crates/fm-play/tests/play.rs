@@ -207,3 +207,24 @@ fn contratos_e_virada_de_temporada_pelo_terminal() {
     assert!(count(&s.conn, "SELECT COUNT(*) FROM players WHERE club_id IS NULL") > 0);
     assert!(audit(&s.conn).unwrap().is_ok());
 }
+
+#[test]
+fn busca_e_propostas_de_mercado_pelo_terminal_e_erros_nao_derrubam_o_jogo() {
+    let dir = tempfile::tempdir().unwrap();
+    // 1/1/2026 está dentro da janela de janeiro a março
+    let out = run(dir.path(), "1\nMercado\n2\n1\n8\ncomprar 1 5 100 2\nbuscar\nbuscar CB 40 30\ncomprar 99 1 100 2\ncomprar 1\ncomprar 1 0,1 100 2\ncomprar 1 5000 800 2\ncomprar 1 5000 800 9\npropostas\naceitar 1\nrecusar x\nfoo\nok\n0\n3\n");
+    assert!(out.contains("buscar [POS]") && out.contains("janela de transferências"), "{out}");
+    assert!(out.contains("Pede (mi)"), "a busca lista os jogadores com o preço pedido");
+    assert!(out.contains("Erro: faça uma busca antes"), "comprar sem busca válida");
+    assert!(out.contains("Erro: informe a taxa em milhões"));
+    assert!(out.contains("Recusada: o clube pede pelo menos"), "taxa irrisória é recusada");
+    assert!(out.contains("Erro: saldo insuficiente") || out.contains("Erro: o elenco ficaria"), "sem dinheiro a compra não sai");
+    assert!(out.contains("Erro: valores da proposta inválidos"), "anos fora de 1 a 5");
+    assert!(out.contains("Nenhuma proposta pendente."));
+    assert!(out.contains("Erro: liste as propostas antes") && out.contains("Erro: informe o nº da proposta"));
+    assert!(out.contains("Comando desconhecido") || out.contains("Erro: comando desconhecido"));
+    let mgr = SaveManager::new(dir.path()).unwrap();
+    let (s, _) = mgr.load(&mgr.list_saves().unwrap()[0].career_id).unwrap();
+    assert_eq!(count(&s.conn, "SELECT COUNT(*) FROM transfers"), 0, "nenhuma compra aconteceu");
+    assert!(audit(&s.conn).unwrap().is_ok());
+}

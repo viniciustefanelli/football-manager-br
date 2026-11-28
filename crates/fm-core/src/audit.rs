@@ -117,6 +117,9 @@ const CHECKS: &[(&str, &str)] = &[
         SELECT 1 FROM ledger l WHERE l.ref_id=m.id AND l.category='ticket' AND l.club_id=m.home_club_id AND l.amount_cents=m.attendance*m.ticket_price_cents))"),
     ("publico_acima_da_capacidade",
      "SELECT 'partida '||m.id FROM matches m JOIN clubs c ON c.id=m.home_club_id WHERE m.attendance > c.capacity"),
+    ("proposta_pendente_de_jogador_que_nao_e_do_vendedor",
+     "SELECT 'proposta '||o.id FROM transfer_offers o WHERE o.status='pending'
+        AND NOT EXISTS(SELECT 1 FROM players p WHERE p.id=o.player_id AND p.club_id=o.seller_club_id)"),
     ("mais_de_um_clube_do_usuario",
      "SELECT 'clubes controlados: '||SUM(user_controlled) FROM clubs HAVING SUM(user_controlled)>1"),
 ];

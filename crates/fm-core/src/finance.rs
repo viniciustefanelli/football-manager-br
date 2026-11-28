@@ -9,8 +9,8 @@ use crate::ids::*;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::collections::BTreeMap;
 
-const TV_BASE: i64 = 18_000_000_00;
-const SPONSOR_BASE: i64 = 15_000_000_00;
+const TV_BASE: i64 = 16_000_000_00;
+const SPONSOR_BASE: i64 = 13_000_000_00;
 const OPS_FIXED: i64 = 2_500_000_00;
 const OPS_PER_SEAT: i64 = 30_00;
 /// Elasticidade-preço da demanda: > 1, então existe um preço ótimo (o que enche o estádio).

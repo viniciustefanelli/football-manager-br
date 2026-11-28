@@ -1,6 +1,7 @@
 use fm_core::competition::standings;
 use fm_core::db::game_date;
 use fm_core::contracts::{self, FreeAgent, Negotiation};
+use fm_core::market::{self, IncomingOffer, OfferResult, SearchHit};
 use fm_core::engine::lineup::auto_lineup;
 use fm_core::engine::{formation_by_name, MatchSim, Role, Tactics, FORMATIONS};
 use fm_core::ids::{ClubId, CompetitionId, PlayerId};
@@ -20,6 +21,8 @@ pub struct Game<R: BufRead, W: Write> {
     session: Option<Session>,
     user: Option<ClubId>,
     last_free_agents: Vec<FreeAgent>,
+    last_search: Vec<SearchHit>,
+    last_offers: Vec<IncomingOffer>,
 }
 
 fn pad(s: &str, n: usize) -> String {
@@ -93,7 +96,7 @@ fn get_axis(t: &Tactics, key: &str) -> i8 {
 
 impl<R: BufRead, W: Write> Game<R, W> {
     pub fn new(input: R, out: W, root: PathBuf) -> Result<Self> {
-        Ok(Self { input, out, mgr: SaveManager::new(root)?, session: None, user: None, last_free_agents: vec![] })
+        Ok(Self { input, out, mgr: SaveManager::new(root)?, session: None, user: None, last_free_agents: vec![], last_search: vec![], last_offers: vec![] })
     }
 
     pub fn into_output(self) -> W {
@@ -469,7 +472,10 @@ impl<R: BufRead, W: Write> Game<R, W> {
     // ---------------------------------------------------------------- contratos e mercado
 
     fn market_menu(&mut self) -> Result<()> {
-        self.say("\nContratos e mercado. Comandos: contratos | vencendo | renovar <nº> <salário mensal em mil> <anos> | rescindir <nº>\n  livres [GK|CB|LB|RB|DM|CM|AM|LW|RW|ST] | contratar <nº da lista> <salário mensal em mil> <anos> | ok");
+        self.say("\nContratos e mercado. Comandos: contratos | vencendo | renovar <nº> <salário mensal em mil> <anos> | rescindir <nº>\n  livres [GK|CB|LB|RB|DM|CM|AM|LW|RW|ST] | contratar <nº da lista> <salário mensal em mil> <anos>
+  buscar [POS] [força mínima] [idade máxima] | comprar <nº da busca> <taxa em mi> <salário mensal em mil> <anos>
+  propostas | aceitar <nº> | recusar <nº> | ok
+(janela de transferências: janeiro a março e julho a agosto)");
         self.say("(os números dos jogadores são os da tela Elenco; o salário é MENSAL, em milhares de reais)");
         loop {
             let Some(line) = self.ask("mercado> ") else { return Ok(()) };
@@ -485,6 +491,11 @@ impl<R: BufRead, W: Write> Game<R, W> {
                 "rescindir" => self.cmd_release(&w),
                 "livres" => self.cmd_free_agents(&w),
                 "contratar" => self.cmd_sign(&w),
+                "buscar" => self.cmd_search(&w),
+                "comprar" => self.cmd_buy(&w),
+                "propostas" => self.cmd_offers(),
+                "aceitar" => self.cmd_answer(&w, true),
+                "recusar" => self.cmd_answer(&w, false),
                 _ => Err(FmError::Rule("comando desconhecido".into())),
             })();
             match r {
@@ -582,6 +593,75 @@ impl<R: BufRead, W: Write> Game<R, W> {
         let today = game_date(self.conn()?)?;
         let r = contracts::sign_free_agent(self.conn()?, &user, &f.player_id, salary, years, today)?;
         self.report(&f.name, r);
+        Ok(())
+    }
+
+    fn cmd_search(&mut self, w: &[String]) -> Result<()> {
+        let user = self.user.clone().ok_or_else(|| FmError::Rule("sem clube".into()))?;
+        let mut pos: Option<String> = None;
+        let mut nums: Vec<i64> = vec![];
+        for a in &w[1..] {
+            match a.parse::<i64>() {
+                Ok(n) => nums.push(n),
+                Err(_) => pos = Some(a.to_uppercase()),
+            }
+        }
+        let list = market::search_players(self.conn()?, &user, pos.as_deref(), nums.first().copied().unwrap_or(0), nums.get(1).copied().unwrap_or(99) as i32, 25)?;
+        self.say(&format!("\n{} {} {} {} {} {} {}", rpad("Nº", 3), pad("Pos", 4), pad("Nome", 24), pad("Clube", 20), rpad("Idade", 5), rpad("Força", 5), "Pede (mi)"));
+        for (i, h) in list.iter().enumerate() {
+            self.say(&format!("{} {} {} {} {} {} R$ {:.1}", rpad(&(i + 1).to_string(), 3), pad(role_str(&h.position), 4), pad(&h.name, 24), pad(&h.club, 20), rpad(&h.age.to_string(), 5), rpad(&h.ability.to_string(), 5), h.ask_cents as f64 / 1e8));
+        }
+        if list.is_empty() {
+            self.say("Nenhum jogador encontrado.");
+        }
+        self.last_search = list;
+        Ok(())
+    }
+
+    fn cmd_buy(&mut self, w: &[String]) -> Result<()> {
+        let user = self.user.clone().ok_or_else(|| FmError::Rule("sem clube".into()))?;
+        let n: usize = w.get(1).and_then(|v| v.parse().ok()).ok_or_else(|| FmError::Rule("uso: comprar <nº da busca> <taxa em mi> <salário mensal em mil> <anos>".into()))?;
+        let h = self.last_search.get(n.wrapping_sub(1)).cloned().ok_or_else(|| FmError::Rule("faça uma busca antes (comando buscar) e use o número da lista".into()))?;
+        let fee_mi: f64 = w.get(2).and_then(|v| v.replace(',', ".").parse().ok()).ok_or_else(|| FmError::Rule("informe a taxa em milhões de reais".into()))?;
+        let (salary, years) = Self::parse_money_years(w, 3)?;
+        let today = game_date(self.conn()?)?;
+        let r = market::make_offer(self.conn()?, &user, &h.player_id, (fee_mi * 1e8).round() as i64, salary, years, today)?;
+        match r {
+            OfferResult::Accepted => {
+                self.say(&format!("Negócio fechado: {} é do seu clube.", h.name));
+                self.session.as_mut().unwrap().autosave()?;
+            }
+            OfferResult::CounterFee(c) => self.say(&format!("{} pede R$ {:.1} mi por {}. Faça a proposta de novo.", h.club, c as f64 / 1e8, h.name)),
+            OfferResult::CounterSalary(c) => self.say(&format!("{} quase aceita: pede R$ {:.0} mil por mês. Faça a proposta de novo.", h.name, c as f64 / 12.0 / 100_000.0)),
+            OfferResult::Refused(m) => self.say(&format!("Recusada: {m}.")),
+        }
+        Ok(())
+    }
+
+    fn cmd_offers(&mut self) -> Result<()> {
+        let user = self.user.clone().ok_or_else(|| FmError::Rule("sem clube".into()))?;
+        let list = market::pending_offers(self.conn()?, &user)?;
+        if list.is_empty() {
+            self.say("Nenhuma proposta pendente.");
+        }
+        for (i, o) in list.iter().enumerate() {
+            self.say(&format!("{}. {} quer {} por R$ {:.1} mi (salário R$ {:.0} mil/mês, {} anos). Vale até {}.",
+                i + 1, o.buyer_name, o.player_name, o.fee_cents as f64 / 1e8, o.salary_cents as f64 / 12.0 / 100_000.0, o.years, o.expires));
+        }
+        self.last_offers = list;
+        Ok(())
+    }
+
+    fn cmd_answer(&mut self, w: &[String], accept: bool) -> Result<()> {
+        let n: usize = w.get(1).and_then(|v| v.parse().ok()).ok_or_else(|| FmError::Rule("informe o nº da proposta (comando propostas)".into()))?;
+        let o = self.last_offers.get(n.wrapping_sub(1)).cloned().ok_or_else(|| FmError::Rule("liste as propostas antes (comando propostas)".into()))?;
+        let today = game_date(self.conn()?)?;
+        market::respond_to_offer(self.conn()?, &o.id, accept, today)?;
+        self.say(&if accept { format!("{} vendido ao {}.", o.player_name, o.buyer_name) } else { format!("Proposta do {} por {} recusada.", o.buyer_name, o.player_name) });
+        self.last_offers.clear();
+        if accept {
+            self.session.as_mut().unwrap().autosave()?;
+        }
         Ok(())
     }
 
@@ -743,6 +823,9 @@ impl<R: BufRead, W: Write> Game<R, W> {
             }
         }
         let _ = user_id;
+        if rep.market.offers_created > 0 {
+            self.say("\nO mercado se mexeu: há proposta(s) por jogadores seus. Veja em 8 (Contratos e mercado) > propostas.");
+        }
         self.session.as_mut().unwrap().autosave()?;
         self.say("(jogo salvo automaticamente)");
         Ok(())

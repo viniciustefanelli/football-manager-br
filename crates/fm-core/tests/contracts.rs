@@ -144,7 +144,10 @@ fn agentes_livres_negociam_pelo_salario_e_vem_ordenados_por_forca() {
     let mut s = new_career(&mgr, "Livres", &spec(1, 6, 25));
     let (a, b) = (club(&s.conn, 0), club(&s.conn, 1));
     let hoje = game_date(&s.conn).unwrap();
-    for p in players_of(&s.conn, &a, None).into_iter().take(5) {
+    // só jogadores de linha: liberar goleiros demais viola (com razão) a regra de 2 goleiros, e os IDs são aleatórios
+    let linha: Vec<PlayerId> = s.conn.prepare("SELECT id FROM players WHERE club_id=?1 AND primary_position!='GK' ORDER BY id LIMIT 5").unwrap()
+        .query_map([&a], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
+    for p in linha {
         release_player(&mut s.conn, &p, hoje).unwrap();
     }
     let lista = free_agents(&s.conn, None, 50).unwrap();
@@ -230,7 +233,8 @@ fn oito_temporadas_mantem_elencos_validos_e_contratos_sem_vencidos_ativos() {
         for i in 0..10 {
             let c = club(&s.conn, i);
             let n = count(&s.conn, &format!("SELECT COUNT(*) FROM players WHERE club_id='{c}'"));
-            assert!((22..=40).contains(&n), "ano {ano} clube {i}: {n} jogadores");
+            // o mundo sintético não tem entrada de jovens (Fase 4b): com o pool de agentes livres esgotado, 21 ou 22 é normal
+            assert!((MIN_SQUAD as i64..=MAX_SQUAD as i64).contains(&n), "ano {ano} clube {i}: {n} jogadores");
         }
         let hoje = game_date(&s.conn).unwrap();
         assert_eq!(count(&s.conn, &format!("SELECT COUNT(*) FROM contracts WHERE status='active' AND end_date<'{hoje}'")), 0, "contrato vencido ainda ativo");

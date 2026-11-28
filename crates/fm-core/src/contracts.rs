@@ -146,12 +146,13 @@ pub struct ExpiryReport {
 }
 
 /// Tamanho mínimo de elenco que a IA mantém ao decidir renovações.
-const AI_KEEP_SQUAD: usize = 22;
+const AI_KEEP_SQUAD: usize = 24;
 
 fn release_expired(tx: &Transaction, player: &PlayerId, club: &ClubId, date: Date) -> Result<()> {
     tx.execute("UPDATE contracts SET status='ended' WHERE player_id=?1 AND status='active'", [player])?;
     tx.execute("UPDATE players SET club_id=NULL WHERE id=?1", [player])?;
     tx.execute("DELETE FROM lineup_slots WHERE player_id=?1", [player])?;
+    transfer::withdraw_offers(tx, player, date)?;
     tx.execute(
         "INSERT INTO transfers(id,player_id,from_club_id,to_club_id,fee_cents,salary_cents,transfer_date,kind) VALUES(?1,?2,?3,NULL,0,0,?4,'release')",
         params![TransferId::new_derived(&format!("expiry|{player}|{date}")), player, club, date.to_string()],
@@ -187,7 +188,7 @@ pub fn process_expiries(tx: &Transaction, year: i32) -> Result<ExpiryReport> {
         for (i, c) in ranked.iter().enumerate() {
             let rank_in_squad = all.iter().position(|x| x.player_id == c.player_id).unwrap_or(99);
             let promising = c.age <= 23 && c.potential - c.ability >= 5;
-            if c.age <= 36 && (rank_in_squad < 26 || promising) {
+            if c.age <= 36 && (rank_in_squad < 28 || promising) {
                 keep.push(&ranked[i]);
             }
         }

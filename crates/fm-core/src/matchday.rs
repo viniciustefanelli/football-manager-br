@@ -250,6 +250,7 @@ pub struct RoundReport {
     pub date: Date,
     pub matches: Vec<MatchSummary>,
     pub warnings: Vec<String>,
+    pub market: crate::market::TickReport,
 }
 
 /// Chamado na partida do usuário aos 45 minutos: recebe a partida em andamento e o lado do usuário (0 ou 1).
@@ -311,9 +312,10 @@ pub fn play_next_round(conn: &mut Connection, user: Option<&ClubId>, mut hook: O
     for s in &sims {
         persist(&tx, s, date)?;
     }
+    let market = crate::market::tick(&tx, &career, date)?;
     tx.execute("UPDATE game_state SET game_date=?1 WHERE id=1", [date.to_string()])?;
     tx.commit()?;
-    Ok(RoundReport { date, matches: sims.into_iter().map(|s| s.summary).collect(), warnings })
+    Ok(RoundReport { date, matches: sims.into_iter().map(|s| s.summary).collect(), warnings, market })
 }
 
 fn persist(tx: &Transaction, s: &Simulated, date: Date) -> Result<()> {

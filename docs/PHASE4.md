@@ -1,5 +1,7 @@
 # Fase 4: dinheiro, contratos e mercado
 
+**Estado:** finanças, contratos, mercado e terminal feitos (detalhes, calibração e limitações em `docs/FINANCE.md`). Empréstimos ficaram de fora. Falta a Fase 4b (evolução, aposentadoria, base, moral).
+
 Ordem escolhida (a economia vem antes, porque o mercado só faz sentido com dinheiro de verdade):
 
 1. **Finanças**: receitas (bilheteria com preço de ingresso ajustável, patrocínio, TV, premiação por posição), despesas
