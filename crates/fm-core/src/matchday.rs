@@ -222,14 +222,7 @@ pub fn build_setup(conn: &Connection, club: &ClubId) -> Result<BuiltSetup> {
 /// ID do evento derivado de (partida, sequência): único, permanente e reproduzível
 /// (reabrir o save e refazer a rodada gera exatamente os mesmos registros).
 pub fn event_id(match_id: &MatchId, seq: usize) -> String {
-    let h = Sha256::digest(format!("evento|{match_id}|{seq}").as_bytes());
-    let mut b: [u8; 16] = h[..16].try_into().unwrap();
-    b[6] = (b[6] & 0x0F) | 0x50; // versão 5
-    b[8] = (b[8] & 0x3F) | 0x80; // variante RFC 4122
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]
-    )
+    crate::ids::derived_id(&format!("evento|{match_id}|{seq}"))
 }
 
 pub fn match_seed(career_id: &str, match_id: &MatchId) -> u64 {
@@ -316,18 +309,20 @@ pub fn play_next_round(conn: &mut Connection, user: Option<&ClubId>, mut hook: O
     // grava a rodada inteira ou nada
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     for s in &sims {
-        persist(&tx, s)?;
+        persist(&tx, s, date)?;
     }
     tx.execute("UPDATE game_state SET game_date=?1 WHERE id=1", [date.to_string()])?;
     tx.commit()?;
     Ok(RoundReport { date, matches: sims.into_iter().map(|s| s.summary).collect(), warnings })
 }
 
-fn persist(tx: &Transaction, s: &Simulated) -> Result<()> {
+fn persist(tx: &Transaction, s: &Simulated, date: Date) -> Result<()> {
     let o = &s.outcome;
+    // financeiro ANTES do resultado: a fase recente do mandante não inclui este jogo
+    let (attendance, price) = crate::finance::settle_match(tx, &s.id, &s.home, &s.away, date)?;
     let n = tx.execute(
-        "UPDATE matches SET home_goals=?2,away_goals=?3,status='played' WHERE id=?1 AND status='scheduled'",
-        params![s.id, o.goals[0], o.goals[1]],
+        "UPDATE matches SET home_goals=?2,away_goals=?3,status='played',attendance=?4,ticket_price_cents=?5 WHERE id=?1 AND status='scheduled'",
+        params![s.id, o.goals[0], o.goals[1], attendance, price],
     )?;
     if n != 1 {
         return Err(FmError::Rule(format!("partida {} já foi jogada ou não existe", s.id)));

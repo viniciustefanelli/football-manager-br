@@ -23,7 +23,7 @@ fn temporada_inteira_pelo_terminal_e_a_carreira_continua_na_seguinte() {
     for _ in 0..38 {
         script += "3\nn\n"; // jogar a rodada sem intervalo
     }
-    script += "4\n5\n6\n7\n"; // tabela, artilharia, calendário, finanças
+    script += "4\n5\n6\n7\nok\n"; // tabela, artilharia, calendário, finanças (a tela de finanças fecha com ok)
     script += "9\n";          // virar temporada
     script += "3\nn\n";       // primeira rodada da temporada seguinte
     script += "0\n3\n";       // menu principal, sair
@@ -157,4 +157,20 @@ fn numeros_do_elenco_e_da_escalacao_sao_os_mesmos_e_trocar_usa_esse_numero() {
         let (_, nome_k) = squad.iter().find(|(i, _)| *i == k).unwrap();
         assert!(l.contains(&chave(nome_k)), "#{k} deveria ser {nome_k}: {l}");
     }
+}
+
+#[test]
+fn financas_pelo_terminal_mostram_categorias_e_o_preco_do_ingresso_e_ajustavel() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run(dir.path(), "1\nFinanças\n2\n1\n3\nn\n3\nn\n3\nn\n3\nn\n7\npreco 500\npreco abc\npreco\npreco 12,5\nfoo\nok\n0\n3\n");
+    assert!(out.contains("Caixa: R$"), "{out}");
+    assert!(out.contains("bilheteria") && out.contains("TV") && out.contains("patrocínio") && out.contains("salários") && out.contains("estrutura"));
+    assert!(out.contains("Erro: preço fora do limite"), "preço absurdo recusado com os limites");
+    assert!(out.contains("Erro: valor inválido") && out.contains("Erro: uso: preco"));
+    assert!(out.contains("definido por você"), "o preço novo aparece como definido pelo usuário");
+    assert!(out.contains("Comando desconhecido."));
+    let mgr = SaveManager::new(dir.path()).unwrap();
+    let (s, _) = mgr.load(&mgr.list_saves().unwrap()[0].career_id).unwrap();
+    assert_eq!(count(&s.conn, "SELECT ticket_price_cents FROM clubs WHERE user_controlled=1"), 1250);
+    assert!(audit(&s.conn).unwrap().is_ok());
 }

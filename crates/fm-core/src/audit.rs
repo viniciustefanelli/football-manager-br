@@ -109,6 +109,14 @@ const CHECKS: &[(&str, &str)] = &[
     ("escalacao_com_jogador_de_outro_clube",
      "SELECT 'clube '||l.club_id||' jogador '||l.player_id FROM lineup_slots l JOIN players p ON p.id=l.player_id
       WHERE p.club_id IS NOT l.club_id"),
+    ("categoria_invalida_no_livro_caixa",
+     "SELECT 'lançamento '||id||' categoria '||category FROM ledger WHERE category NOT IN
+        ('transfer_in','transfer_out','salary','ticket','tv','sponsor','ops','prize','loan_in','loan_out','release_fee','bonus')"),
+    ("bilheteria_x_livro_caixa",
+     "SELECT 'partida '||m.id FROM matches m WHERE m.attendance IS NOT NULL AND (m.ticket_price_cents IS NULL OR NOT EXISTS(
+        SELECT 1 FROM ledger l WHERE l.ref_id=m.id AND l.category='ticket' AND l.club_id=m.home_club_id AND l.amount_cents=m.attendance*m.ticket_price_cents))"),
+    ("publico_acima_da_capacidade",
+     "SELECT 'partida '||m.id FROM matches m JOIN clubs c ON c.id=m.home_club_id WHERE m.attendance > c.capacity"),
     ("mais_de_um_clube_do_usuario",
      "SELECT 'clubes controlados: '||SUM(user_controlled) FROM clubs HAVING SUM(user_controlled)>1"),
 ];

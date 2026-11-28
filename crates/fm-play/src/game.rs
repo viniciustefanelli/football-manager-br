@@ -385,14 +385,50 @@ impl<R: BufRead, W: Write> Game<R, W> {
     }
 
     fn show_finances(&mut self) -> Result<()> {
-        let user = self.user.clone();
-        let (bal, annual): (i64, i64) = {
-            let c = self.conn()?;
-            c.query_row("SELECT balance_cents, (SELECT COALESCE(SUM(salary_cents),0) FROM contracts WHERE club_id=?1 AND status='active') FROM clubs WHERE id=?1", [&user], |r| Ok((r.get(0)?, r.get(1)?)))?
-        };
-        self.say(&format!("\nCaixa: R$ {:.2} mi\nFolha salarial: R$ {:.2} mi por mês (R$ {:.1} mi por ano)", bal as f64 / 1e8, annual as f64 / 12.0 / 1e8, annual as f64 / 1e8));
-        self.say("Receitas (bilheteria, patrocínio, premiações) e o mercado de transferências chegam na Fase 4.");
-        Ok(())
+        loop {
+            let user = self.user.clone().ok_or_else(|| FmError::Rule("sem clube".into()))?;
+            let (bal, year, prof, summary, att) = {
+                let c = self.conn()?;
+                let bal: i64 = c.query_row("SELECT balance_cents FROM clubs WHERE id=?1", [&user], |r| r.get(0))?;
+                let year = game_date(c)?.y;
+                let att: Option<f64> = c.query_row("SELECT AVG(attendance) FROM matches WHERE status='played' AND home_club_id=?1 AND attendance IS NOT NULL", [&user], |r| r.get(0))?;
+                (bal, year, fm_core::finance::profile(c, &user)?, fm_core::finance::season_summary(c, &user, year)?, att)
+            };
+            let mi = |c: i64| format!("{:>8.2}", c as f64 / 1e8);
+            let g = |k: &str| summary.get(k).copied().unwrap_or(0);
+            self.say(&format!("\nCaixa: R$ {} mi", mi(bal).trim()));
+            self.say(&format!("Temporada {year} (R$ mi):  Receitas  bilheteria {}  TV {}  patrocínio {}  premiação {}", mi(g("ticket")), mi(g("tv")), mi(g("sponsor")), mi(g("prize"))));
+            self.say(&format!("                       Despesas  salários {}  estrutura {}  compras/vendas {}", mi(g("salary")), mi(g("ops")), mi(g("transfer_in") + g("transfer_out"))));
+            let res: i64 = summary.values().sum();
+            self.say(&format!("                       Resultado do ano: {} mi", mi(res).trim()));
+            self.say(&format!("Folha salarial: R$ {:.2} mi por mês | estrutura: R$ {:.2} mi por ano", prof.payroll_annual as f64 / 12.0 / 1e8, prof.ops_annual as f64 / 1e8));
+            self.say(&format!("Ingresso: R$ {:.2} ({}; referência R$ {:.2}) | público médio {} de {} lugares",
+                prof.ticket_price as f64 / 100.0, if prof.auto_price { "automático" } else { "definido por você" }, prof.ref_ticket_price as f64 / 100.0,
+                att.map(|a| format!("{a:.0}")).unwrap_or("-".into()), prof.capacity));
+            self.say("Comandos: preco <valor em reais> | preco auto | ok   (preço menor lota o estádio; maior reduz o público)");
+            let Some(line) = self.ask("finanças> ") else { return Ok(()) };
+            let w: Vec<String> = line.split_whitespace().map(norm).collect();
+            match w.first().map(String::as_str) {
+                None => continue,
+                Some("ok") | Some("sair") | Some("0") => return Ok(()),
+                Some("preco") => {
+                    let r: Result<()> = (|| {
+                        let arg = w.get(1).ok_or_else(|| FmError::Rule("uso: preco <valor em reais> ou preco auto".into()))?;
+                        let cents = if arg == "auto" { 0 } else {
+                            let v: f64 = arg.replace(',', ".").parse().map_err(|_| FmError::Rule("valor inválido".into()))?;
+                            (v * 100.0).round() as i64
+                        };
+                        fm_core::finance::set_ticket_price(self.conn()?, &user, cents)
+                    })();
+                    match r {
+                        Ok(()) => {}
+                        Err(FmError::Rule(m)) => self.say(&format!("Erro: {m}")),
+                        Err(e) => return Err(e),
+                    }
+                }
+                _ => self.say("Comando desconhecido."),
+            }
+        }
     }
 
     fn next_season(&mut self) -> Result<()> {

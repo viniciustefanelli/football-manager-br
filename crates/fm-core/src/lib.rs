@@ -9,6 +9,7 @@ pub mod date;
 pub mod db;
 pub mod engine;
 pub mod error;
+pub mod finance;
 pub mod fingerprint;
 pub mod ids;
 pub mod matchday;

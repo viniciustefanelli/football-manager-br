@@ -50,18 +50,12 @@ pub fn advance_season(conn: &mut Connection) -> Result<SeasonRollover> {
     }
     let end_of_year = Date::new(year, 12, 31);
 
-    // salários anuais
-    let payroll: Vec<(ClubId, i64)> = tx
-        .prepare("SELECT club_id, SUM(salary_cents) FROM contracts WHERE status='active' GROUP BY club_id")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<std::result::Result<_, _>>()?;
-    for (club, total) in payroll {
-        tx.execute(
-            "INSERT INTO ledger(id,club_id,entry_date,category,amount_cents,ref_id,description)
-             VALUES(?1,?2,?3,'salary',?4,NULL,?5)",
-            params![LedgerId::new(), club, end_of_year.to_string(), -total, format!("folha salarial {year}")],
-        )?;
-        tx.execute("UPDATE clubs SET balance_cents=balance_cents-?2 WHERE id=?1", params![club, total])?;
+    // premiação por posição final (os salários já foram pagos rodada a rodada)
+    let comps: Vec<(CompetitionId, i64)> = tx
+        .prepare("SELECT c.id,l.tier FROM competitions c JOIN leagues l ON l.id=c.league_id WHERE c.season_id=?1 ORDER BY c.id")?
+        .query_map([&sid], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
+    for (comp, tier) in &comps {
+        crate::finance::pay_prizes(&tx, comp, *tier, end_of_year)?;
     }
 
     tx.execute("UPDATE seasons SET status='finished' WHERE id=?1", [&sid])?;

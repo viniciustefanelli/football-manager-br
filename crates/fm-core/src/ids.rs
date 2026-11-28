@@ -51,6 +51,20 @@ macro_rules! id_type {
     };
 }
 
+/// ID determinístico (UUID versão 5 formatado) derivado de uma chave: único e permanente para a mesma operação,
+/// e reproduzível (refazer uma rodada gera exatamente os mesmos registros).
+pub fn derived_id(key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let h = Sha256::digest(key.as_bytes());
+    let mut b: [u8; 16] = h[..16].try_into().unwrap();
+    b[6] = (b[6] & 0x0F) | 0x50;
+    b[8] = (b[8] & 0x3F) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]
+    )
+}
+
 id_type!(CareerId);
 id_type!(CountryId);
 id_type!(LeagueId);

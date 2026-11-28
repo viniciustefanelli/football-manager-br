@@ -222,7 +222,14 @@ CREATE TABLE match_events(
   UNIQUE(match_id, seq)) WITHOUT ROWID;
 "#;
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
+/// V5 (Fase 4): bilheteria. Preço do ingresso escolhido pelo clube (0 = automático) e público/preço de cada partida.
+const V5: &str = r#"
+ALTER TABLE clubs ADD COLUMN ticket_price_cents INTEGER NOT NULL DEFAULT 0 CHECK(ticket_price_cents >= 0);
+ALTER TABLE matches ADD COLUMN attendance INTEGER CHECK(attendance IS NULL OR attendance >= 0);
+ALTER TABLE matches ADD COLUMN ticket_price_cents INTEGER CHECK(ticket_price_cents IS NULL OR ticket_price_cents > 0);
+"#;
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
 pub const LATEST_VERSION: i64 = MIGRATIONS.len() as i64;
 
 pub fn current_version(conn: &Connection) -> Result<i64> {
